@@ -425,7 +425,7 @@ MCP Feedback Enhanced is free and open source. If it saves you time, you can sup
 
 ## 📄 License
 
-MIT License - See [LICENSE](LICENSE) file for details
+MIT License - See [LICENSE](LICENSE) file for details. Based on [interactive-feedback-mcp](https://github.com/noopstudios/interactive-feedback-mcp) by Fábio Ferreira; portions of this software are modifications and enhancements by Minidoracat.
 
 ## 📈 Star History
 

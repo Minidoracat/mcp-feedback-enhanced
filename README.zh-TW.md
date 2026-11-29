@@ -423,7 +423,7 @@ MCP Feedback Enhanced 免費且開源。如果它幫你省下時間，歡迎到 
 
 ## 📄 授權
 
-MIT 授權條款 - 詳見 [LICENSE](LICENSE) 檔案
+MIT 授權條款 - 詳見 [LICENSE](LICENSE) 檔案。本專案以 Fábio Ferreira 的 [interactive-feedback-mcp](https://github.com/noopstudios/interactive-feedback-mcp) 為基礎，部分內容為 Minidoracat 的修改與增強。
 
 ## 📈 Star History
 

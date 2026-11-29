@@ -422,7 +422,7 @@ MCP Feedback Enhanced 免费且开源。如果它帮你节省了时间，欢迎�
 
 ## 📄 授权
 
-MIT 授权条款 - 详见 [LICENSE](LICENSE) 档案
+MIT 授权条款 - 详见 [LICENSE](LICENSE) 档案。本项目基于 Fábio Ferreira 的 [interactive-feedback-mcp](https://github.com/noopstudios/interactive-feedback-mcp)，部分内容为 Minidoracat 的修改与增强。
 
 ## 📈 Star History
 
