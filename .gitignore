@@ -78,6 +78,9 @@ src-tauri/gen/
 src-tauri/target/bundle/
 src-tauri/target/release/bundle/
 
+# WebView2 user data the desktop shell creates next to its exe when run from the repo
+*.WebView2/
+
 # Node.js (if using Tauri with frontend framework)
 node_modules/
 package-lock.json
