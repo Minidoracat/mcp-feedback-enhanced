@@ -2,6 +2,27 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
+## [v2.9.2] - Unreleased - Concurrent Calls Queue, and Port Selection No Longer Kills Other Programs
+
+### 🌟 Highlights
+- While an MCP server is still waiting for feedback, a call from another conversation now waits its turn instead of taking over the first conversation's page.
+- When the preferred port is taken, the server uses the next free port instead of killing the program that holds it.
+
+### 🐛 Bug Fixes
+- **A second call took over a session that was still waiting for feedback** ([#142](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/142)): when call B arrived while the server was waiting for feedback on call A, B replaced A as the only active session and took over the same page, so all later feedback went to B and A could only wait for its timeout. Later calls now queue: B creates its session only after A gets feedback, times out or has its UI closed. If A gets feedback, B reuses the same page; if A times out or its UI is closed, B opens a new page. The time B spends in the queue comes out of B's timeout; if B has not got its turn with 30 seconds left, it returns a "feedback UI busy" result that tells the AI to finish and not call again, because this summary was never shown to the user. The message record that the page sends to `/api/add-user-message` now carries the session ID too, so it is not filed under the next session.
+- **A taken preferred port killed the program holding it**: outside test mode, if the preferred port (`MCP_WEB_PORT` or the default 8765) was held by a process whose command line contained `mcp-feedback-enhanced`, or by a Python process whose command line contained `uvicorn` or `fastapi`, the server killed that process and took the port. It could be your own development server, or the MCP server of another IDE window that was waiting for feedback. The server now always moves on to the next free port.
+
+### 📋 Usage Instructions
+- If two IDE windows each start an MCP server, the one that starts second uses the next port (for example 8766) and opens its own page. Set `MCP_WEB_PORT` for each server if you want fixed ports.
+- If you forward only port 8765 over SSH and 8765 is already taken (for example by an old server process), the server now uses 8766 or a later port: forward the port shown in the URL that the MCP log prints.
+- While calls queue, the page shows only the request that is waiting for feedback; there is no queue indicator. If the IDE stops a call without telling the server, that request keeps the page until it times out and later calls wait behind it: submit anything on the page, or close the page and wait 75 seconds, to move on to the next request.
+
+### ✅ Tests
+- `test_concurrent_feedback_calls.py` — a second call queues, and after A gets its own feedback, B reuses the same page; when A's UI is closed or A is cancelled, the UI passes to B; a queue timeout returns "busy" and leaves A alone; a cancelled queued call creates no session, and the queue time comes out of the timeout; the busy result tells the AI to stop without saying that the user left; message records go to the named session.
+- `test_port_manager.py` — when a process whose command line contains `uvicorn` and `mcp-feedback-enhanced` holds the preferred port, another port is picked and the process keeps running; the two tests for the old cleanup rule are removed.
+
+---
+
 ## [v2.9.1] - 2026-11-30 - Web UI Hardening and an IPv6 Startup Fix
 
 ### 🌟 Highlights
