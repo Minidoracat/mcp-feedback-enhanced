@@ -2,7 +2,7 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
-## [v2.9.0] - Unreleased - Blocking DNS Rebinding with a Host Check and a Per-Session Token
+## [v2.9.0] - 2026-11-30 - Blocking DNS Rebinding with a Host Check and a Per-Session Token
 
 ### 🌟 Highlights
 - Web pages can no longer use DNS rebinding to read your session or submit feedback in your place: the server checks the `Host` header, and the Web UI needs a token generated at every start.

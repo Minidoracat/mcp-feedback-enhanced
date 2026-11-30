@@ -8,11 +8,14 @@
 
 > ## 📢 维护状态（2026-08）
 >
-> 项目已恢复维护。**请升级到 v2.6.1** — 它修掉了一个命令执行漏洞：
+> 项目已恢复维护。**请升级到 v2.9.0 或更高版本** — 更早的版本有已知的安全问题：
 >
 > ```bash
 > uvx mcp-feedback-enhanced@latest
 > ```
+>
+> **v2.9.0 的重要变更：**
+> - 🔒 **修复 DNS rebinding**（私下报告的 `GHSA-r627-jm6x-pj5r`）：恶意网页可以把自己的域名指向 `127.0.0.1`，读取你的会话；绑定 `0.0.0.0` 时还能改设置、代替你提交反馈。服务器现在会检查 Host header，并要求每次启动时生成的 token。**用法改变：** 请从服务器打开、或打印在 MCP log 里的网址打开 Web UI（网址带有 token）；用主机名连接时，要把名称列入 `MCP_WEB_ALLOWED_HOSTS`。详见 [SECURITY.md](SECURITY.md)。
 >
 > **v2.6.1 的重要变更：**
 > - 🔒 **移除命令执行功能**：修复 [#219](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/219)（未认证 WebSocket 可执行任意程序）。原本的 blocklist 只挡 shell metacharacter，但因为使用 `shell=False`，metacharacter 本来就不是风险点——`cat`、`curl`、`wget`、`python` 等可直接执行；且自动执行命令**默认为启用**。此功能已完全移除，不会再提供。详见 [SECURITY.md](SECURITY.md)。

@@ -2,7 +2,7 @@
 
 本文件記錄了 **MCP Feedback Enhanced** 的所有版本更新內容。
 
-## [v2.9.0] - 未發布 - 以 Host 檢查與每次啟動的 token 擋下 DNS rebinding
+## [v2.9.0] - 2026-11-30 - 以 Host 檢查與每次啟動的 token 擋下 DNS rebinding
 
 ### 🌟 版本亮點
 - 網頁不能再用 DNS rebinding 讀取你的會話或代替你送出回饋：伺服器會檢查 Host header，Web UI 也需要每次啟動時產生的 token。

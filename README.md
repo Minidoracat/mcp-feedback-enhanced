@@ -8,11 +8,14 @@
 
 > ## 📢 Maintenance Status (2026-08)
 >
-> The project is maintained again. **Please upgrade to v2.6.1** — it fixes a command execution vulnerability:
+> The project is maintained again. **Please upgrade to v2.9.0 or later** — earlier versions have known security issues:
 >
 > ```bash
 > uvx mcp-feedback-enhanced@latest
 > ```
+>
+> **What changed in v2.9.0:**
+> - 🔒 **DNS rebinding fixed** (reported privately as `GHSA-r627-jm6x-pj5r`): a malicious web page could point its own domain at `127.0.0.1` and read your sessions; on a `0.0.0.0` bind it could also change settings and submit feedback in your place. The server now checks the `Host` header and requires a token generated at every start. **Usage change:** open the Web UI from the URL the server opens or prints in the MCP log (it carries the token); if you reach it by a host name, list that name in `MCP_WEB_ALLOWED_HOSTS`. See [SECURITY.md](SECURITY.md).
 >
 > **What changed in v2.6.1:**
 > - 🔒 **Command execution removed** — fixes [#219](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/219) (unauthenticated WebSocket could execute arbitrary programs). The old blocklist only caught shell metacharacters, but since execution used `shell=False` metacharacters were never the risk — `cat`, `curl`, `wget`, `python` passed straight through, and auto-command was **enabled by default**. The feature is gone for good. See [SECURITY.md](SECURITY.md).
