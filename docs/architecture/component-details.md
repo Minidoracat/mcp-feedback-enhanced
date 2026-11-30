@@ -1098,7 +1098,7 @@ class PortManager:
     def find_free_port_enhanced(preferred_port: int = 8765, host: str = "127.0.0.1",
                                 max_attempts: int = 100) -> int:
         """偏好埠可用就用；被占用時不終止佔用的處理程序（可能是使用者自己的服務或另一個
-        正在等回饋的實例），往上找 max_attempts 個，再往下找（不低於 1024），
+        正在等回饋的實例），往上找 max_attempts 個（不超過 65535），再往下找（不低於 1024），
         都找不到拋 RuntimeError"""
 
     @staticmethod

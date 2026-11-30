@@ -78,6 +78,24 @@ class TestPortManager:
         finally:
             server_socket.close()
 
+    def test_occupied_port_65535_searches_downward(self):
+        """偏好埠 65535 被佔用時往下找，不因為試 65536 而丟 OverflowError"""
+        server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            server_socket.bind(("127.0.0.1", 65535))
+        except OSError:
+            server_socket.close()
+            pytest.skip("65535 已被其他程式使用")
+        server_socket.listen(1)
+
+        try:
+            result_port = PortManager.find_free_port_enhanced(
+                preferred_port=65535, max_attempts=5
+            )
+            assert 65535 - 5 < result_port < 65535
+        finally:
+            server_socket.close()
+
     def test_find_process_using_port_no_process(self):
         """測試查找沒有進程占用的端口"""
         # 找一個空閒端口

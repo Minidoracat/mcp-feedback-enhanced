@@ -62,6 +62,9 @@ class PortManager:
         Returns:
             bool: 端口是否可用
         """
+        # 往上找可能超過 65535，bind 這時丟的是 OverflowError 而不是 OSError
+        if port > 65535:
+            return False
         try:
             # 首先嘗試不使用 SO_REUSEADDR 來檢測端口
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
