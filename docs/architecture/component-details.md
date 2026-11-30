@@ -865,7 +865,7 @@ WebSocketManager.prototype.send = function(data) {
 **image-handler.js / file-upload-manager.js - 圖片處理**：
 - `ImageHandler` 管圖片設定（大小上限 `imageSizeLimit`、`enableBase64Detail`），實際的檔案處理交給它建立的 `FileUploadManager`；對外提供 `getImages()`、`clearImages()`、`updateSettings()`
 - `FileUploadManager` 處理點選選檔、拖放、全域貼上；`processFiles()` 只收 `image/*`，檢查大小上限（`0` 表示不限制）與數量上限（預設 10 張），`fileToBase64()` 以 `FileReader` 轉成 Base64
-- 前端與後端都**不壓縮**圖片；後端 `WebFeedbackSession._process_images()` 再依 `image_size_limit` 過濾並解碼成 bytes
+- 前端與後端都**不壓縮**圖片；後端 `WebFeedbackSession._process_images()` 解碼成 bytes 後，依實際大小與 `image_size_limit` 過濾（單張最多 12MB）
 
 **前端特性總結**：
 - **模組化設計**: 清晰的職責分離和依賴管理

@@ -213,7 +213,7 @@ ws://127.0.0.1:{port}/ws
 **欄位說明**:
 - `feedback`: 使用者回饋文字內容
 - `images`: 圖片物件陣列；`data` 是不含 `data:` 前綴的 Base64。缺少 `name`、`data` 或 `size` 的項目會被略過
-- `settings.image_size_limit`: 圖片大小上限（位元組），`0` 表示不限制；超過上限的圖片會被略過
+- `settings.image_size_limit`: 圖片大小上限（位元組），只能調低伺服器上限 12MB；`0`（不限制）、非整數或超過 12MB 的值都以 12MB 計。伺服器以 Base64 解碼後的大小判斷，不看 `size`，超過上限的圖片會被略過
 - `settings.enable_base64_detail`: 是否在回給 AI 的文字中附上圖片的完整 Base64
 
 ### 📥 伺服器 → 用戶端訊息
@@ -527,7 +527,7 @@ class SessionStatus(Enum):
 
 ### 輸入驗證
 - 回饋內容沒有長度限制
-- 圖片大小限制：由設定 `imageSizeLimit` 決定，可選不限制（預設）、1MB、3MB、5MB；伺服器依 `settings.image_size_limit` 略過超過上限的圖片
+- 圖片大小限制：由設定 `imageSizeLimit` 決定，可選不限制（預設）、1MB、3MB、5MB；伺服器以解碼後的大小檢查 `settings.image_size_limit`，單張最多 12MB（不限制也以 12MB 計）
 - 圖片數量限制：前端最多 10 張
 - 支援的圖片格式：前端接受任何 `image/*` 類型
 - 提示詞：名稱與內容不可為空、名稱不可重複，沒有長度或數量上限

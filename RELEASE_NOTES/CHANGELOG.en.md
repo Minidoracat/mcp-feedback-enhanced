@@ -2,6 +2,20 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
+## [v2.8.6] - Unreleased - Image Size Limit Fix
+
+### 🌟 Highlights
+- The server now checks images against the size limit by their decoded size; the limit sent by the browser can only lower the server's cap, not turn it off.
+
+### 🔒 Security
+- **Image size limit could be bypassed** ([#269](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/269)): the server compared the client-declared `size` with an `image_size_limit` taken from the same message and never checked the decoded size, and a limit of `0` turned the check off, so a client that could reach the session could leave images far larger than the setting on it. Images are now checked by their Base64-decoded size; `image_size_limit` can only lower the server cap of 12MB, and `0` (unlimited), non-integers or larger values count as 12MB. With "Unlimited" selected in the UI nothing changes in practice: the 16MB WebSocket message limit already kept images above about 12MB from arriving.
+  - Thanks to the reporter for the reproduction steps.
+
+### ✅ Tests
+- `test_image_size_limit.py` — an image declared as 1 byte whose decoded size exceeds the limit is skipped; an `image_size_limit` of `0`, a negative number, a huge value, a string or `null` falls back to the server cap.
+
+---
+
 ## [v2.8.5] - 2026-10-26 - Statistics Panel, UI Language and Traditional Chinese Wording Fixes
 
 ### 🌟 Highlights

@@ -50,7 +50,11 @@ class CleanupReason(Enum):
 
 
 # 常數定義
-MAX_IMAGE_SIZE = 1 * 1024 * 1024  # 1MB 圖片大小限制
+MAX_IMAGE_SIZE = 1 * 1024 * 1024  # 用戶端沒送 image_size_limit 時的圖片大小上限
+# 單張圖片的伺服器上限，用戶端的 image_size_limit 只能比它小。uvicorn 預設的
+# WebSocket 單則訊息上限是 16MB，扣掉 base64 膨脹（4/3）約可裝 12MB 的圖片，
+# 所以前端選「無限制」時送得到的圖片都不受影響
+MAX_IMAGE_SIZE_HARD_LIMIT = 12 * 1024 * 1024
 SUPPORTED_IMAGE_TYPES = {
     "image/png",
     "image/jpeg",
@@ -622,19 +626,19 @@ class WebFeedbackSession:
         """
         processed_images = []
 
-        # 從設定中獲取圖片大小限制，如果沒有設定則使用預設值
-        size_limit = self.settings.get("image_size_limit", MAX_IMAGE_SIZE)
+        # image_size_limit 由用戶端送來，只能調低伺服器上限（#269）：
+        # 0（無限制）、非整數或超過上限的值一律改用 MAX_IMAGE_SIZE_HARD_LIMIT
+        requested_limit = self.settings.get("image_size_limit", MAX_IMAGE_SIZE)
+        size_limit = (
+            requested_limit
+            if isinstance(requested_limit, int)
+            and 0 < requested_limit <= MAX_IMAGE_SIZE_HARD_LIMIT
+            else MAX_IMAGE_SIZE_HARD_LIMIT
+        )
 
         for img in images:
             try:
                 if not all(key in img for key in ["name", "data", "size"]):
-                    continue
-
-                # 檢查文件大小（只有當限制大於0時才檢查）
-                if size_limit > 0 and img["size"] > size_limit:
-                    debug_log(
-                        f"圖片 {img['name']} 超過大小限制 ({size_limit} bytes)，跳過"
-                    )
                     continue
 
                 # 解碼 base64 數據
@@ -649,6 +653,13 @@ class WebFeedbackSession:
 
                 if len(image_bytes) == 0:
                     debug_log(f"圖片 {img['name']} 數據為空，跳過")
+                    continue
+
+                # 以解碼後的實際大小判斷，不採用用戶端宣稱的 size
+                if len(image_bytes) > size_limit:
+                    debug_log(
+                        f"圖片 {img['name']} 超過大小限制 ({size_limit} bytes)，跳過"
+                    )
                     continue
 
                 processed_images.append(
