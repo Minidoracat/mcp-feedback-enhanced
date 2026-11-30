@@ -33,7 +33,7 @@ MCP Feedback Enhanced 採用**單一活躍會話 + 持久化 Web UI**的創新�
 **開發工具**：
 - pytest + pytest-asyncio + pytest-timeout + pytest-cov (測試框架)
 - Ruff (lint 與格式化) + mypy (型別檢查)：`Tests` workflow 在 ubuntu 執行 `ruff check`、`ruff format --check`、`mypy`
-- pre-commit (提交檢查)：一般檔案檢查加上 Ruff v0.17.2 的 `ruff-check`、`ruff-format`；mypy hook 在設定檔中註解停用
+- pre-commit (提交檢查)：一般檔案檢查加上 Ruff v0.17.3 的 `ruff-check`、`ruff-format`；mypy hook 在設定檔中註解停用
 - uv (依賴管理)
 
 ### 系統整體架構圖

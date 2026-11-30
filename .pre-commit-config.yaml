@@ -37,7 +37,7 @@ repos:
   # 版本與 pyproject.toml [dependency-groups] dev 釘住的 ruff 一致（uv run ruff、
   # CI 都用那個版本）；升級 ruff 時兩邊一起改
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.2
+    rev: v0.17.3
     hooks:
       # Ruff linter with auto-fix
       - id: ruff-check

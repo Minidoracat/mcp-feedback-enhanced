@@ -1220,7 +1220,7 @@ tests/
 
 **pre-commit (提交檢查)**：
 - 通用檔案檢查（pre-commit-hooks v5.0.0）：行尾空白、檔尾換行、合併衝突標記、YAML/TOML/JSON 語法、大檔案（1000 KB）、檔名大小寫衝突、可執行檔 shebang、統一 LF 行尾
-- ruff-pre-commit v0.17.2 的 `ruff-check`（`--fix`）與 `ruff-format`
+- ruff-pre-commit v0.17.3 的 `ruff-check`（`--fix`）與 `ruff-format`
 - mypy 與 bandit hook 目前在設定檔中註解停用（mypy 由 CI 執行）
 - 不執行測試
 
@@ -1228,7 +1228,7 @@ tests/
 
 **uv (現代 Python 包管理)**：
 - 快速依賴解析
-- `uv sync --dev` 安裝 `[dependency-groups]` 的開發依賴（ruff、mypy、pre-commit 等）；`uv.lock` 列在 `.gitignore`，不進版本控制，CI 每次重新解析依賴，因此 lint 工具釘死版本（`ruff==0.17.2`、`mypy==2.4.0`），ruff 版本要和 `.pre-commit-config.yaml` 的 `ruff-pre-commit` rev 一起升級
+- `uv sync --dev` 安裝 `[dependency-groups]` 的開發依賴（ruff、mypy、pre-commit 等）；`uv.lock` 列在 `.gitignore`，不進版本控制，CI 每次重新解析依賴，因此 lint 工具釘死版本（`ruff==0.17.3`、`mypy==2.4.1`），ruff 版本要和 `.pre-commit-config.yaml` 的 `ruff-pre-commit` rev 一起升級
 - 開發環境隔離
 - 跨平台支援
 
