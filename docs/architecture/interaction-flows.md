@@ -165,7 +165,7 @@ flowchart TD
 #### 2.3 動態埠管理
 埠在 `WebUIManager` 初始化時決定：
 - `MCP_WEB_PORT=0`：綁定埠 0，由系統分配可用埠
-- 其他情況以 `MCP_WEB_PORT`（1024-65535，無效時用 8765）或預設 8765 為偏好埠，交給 `PortManager.find_free_port_enhanced()`：偏好埠可用就用；被本專案或 uvicorn/fastapi 的 Python 行程佔用時先嘗試結束它；否則往上找最多 100 個埠，再往下找；都找不到時拋出 `RuntimeError`
+- 其他情況以 `MCP_WEB_PORT`（1024-65535，無效時用 8765）或預設 8765 為偏好埠，交給 `PortManager.find_free_port_enhanced()`：偏好埠可用就用；被佔用時不終止佔用的行程，往上找最多 100 個埠，再往下找；都找不到時拋出 `RuntimeError`
 
 ### 3. Web UI 連線建立與初始化
 

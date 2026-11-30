@@ -3,12 +3,11 @@
 
 提供增強的端口管理功能，包括：
 - 智能端口查找
-- 進程檢測和清理
+- 進程檢測（只用來記錄誰佔用埠，不會終止它）
 - 端口衝突解決
 """
 
 import socket
-import time
 from typing import Any
 
 import psutil
@@ -52,62 +51,6 @@ class PortManager:
         return None
 
     @staticmethod
-    def kill_process_on_port(port: int, force: bool = False) -> bool:
-        """
-        終止占用指定端口的進程
-
-        Args:
-            port: 要清理的端口號
-            force: 是否強制終止進程
-
-        Returns:
-            bool: 是否成功終止進程
-        """
-        process_info = PortManager.find_process_using_port(port)
-        if not process_info:
-            debug_log(f"端口 {port} 沒有被任何進程占用")
-            return True
-
-        try:
-            pid = process_info["pid"]
-            process = psutil.Process(pid)
-            process_name = process_info["name"]
-
-            debug_log(f"發現進程 {process_name} (PID: {pid}) 占用端口 {port}")
-
-            # 檢查是否是自己的進程（避免誤殺）
-            if "mcp-feedback-enhanced" in process_info["cmdline"].lower():
-                debug_log("檢測到 MCP Feedback Enhanced 相關進程，嘗試優雅終止")
-
-            if force:
-                debug_log(f"強制終止進程 {process_name} (PID: {pid})")
-                process.kill()
-            else:
-                debug_log(f"優雅終止進程 {process_name} (PID: {pid})")
-                process.terminate()
-
-            # 等待進程結束
-            try:
-                process.wait(timeout=5)
-                debug_log(f"成功終止進程 {process_name} (PID: {pid})")
-                return True
-            except psutil.TimeoutExpired:
-                if not force:
-                    debug_log(f"優雅終止超時，強制終止進程 {process_name} (PID: {pid})")
-                    process.kill()
-                    process.wait(timeout=3)
-                    return True
-                debug_log(f"強制終止進程 {process_name} (PID: {pid}) 失敗")
-                return False
-
-        except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
-            debug_log(f"無法終止進程 (PID: {process_info['pid']}): {e}")
-            return False
-        except Exception as e:
-            debug_log(f"終止端口 {port} 占用進程時發生錯誤: {e}")
-            return False
-
-    @staticmethod
     def is_port_available(host: str, port: int) -> bool:
         """
         檢查端口是否可用
@@ -144,7 +87,6 @@ class PortManager:
     @staticmethod
     def find_free_port_enhanced(
         preferred_port: int = 8765,
-        auto_cleanup: bool = True,
         host: str = "127.0.0.1",
         max_attempts: int = 100,
     ) -> int:
@@ -153,7 +95,6 @@ class PortManager:
 
         Args:
             preferred_port: 偏好端口號
-            auto_cleanup: 是否自動清理占用端口的進程
             host: 主機地址
             max_attempts: 最大嘗試次數
 
@@ -168,26 +109,7 @@ class PortManager:
             debug_log(f"偏好端口 {preferred_port} 可用")
             return preferred_port
 
-        # 如果偏好端口被占用且啟用自動清理
-        if auto_cleanup:
-            debug_log(f"偏好端口 {preferred_port} 被占用，嘗試清理占用進程")
-            process_info = PortManager.find_process_using_port(preferred_port)
-
-            if process_info:
-                debug_log(
-                    f"端口 {preferred_port} 被進程 {process_info['name']} (PID: {process_info['pid']}) 占用"
-                )
-
-                # 詢問用戶是否清理（在實際使用中可能需要配置選項）
-                if PortManager._should_cleanup_process(process_info):
-                    if PortManager.kill_process_on_port(preferred_port):
-                        # 等待一下讓端口釋放
-                        time.sleep(1)
-                        if PortManager.is_port_available(host, preferred_port):
-                            debug_log(f"成功清理端口 {preferred_port}，現在可用")
-                            return preferred_port
-
-        # 如果偏好端口仍不可用，尋找其他端口
+        # 只往旁邊找，不終止佔用的行程：它可能是使用者自己的服務，或另一個正在等回饋的實例
         debug_log(f"偏好端口 {preferred_port} 不可用，尋找其他可用端口")
 
         for i in range(max_attempts):
@@ -209,40 +131,6 @@ class PortManager:
             f"無法在 {preferred_port}±{max_attempts} 範圍內找到可用端口。"
             f"請檢查是否有過多進程占用端口，或手動指定其他端口。"
         )
-
-    @staticmethod
-    def _should_cleanup_process(process_info: dict[str, Any]) -> bool:
-        """
-        判斷是否應該清理指定進程
-
-        Args:
-            process_info: 進程信息字典
-
-        Returns:
-            bool: 是否應該清理該進程
-        """
-        # 檢查是否是 MCP Feedback Enhanced 相關進程
-        cmdline = process_info.get("cmdline", "").lower()
-        process_name = process_info.get("name", "").lower()
-
-        # 如果是自己的進程，允許清理
-        if any(
-            keyword in cmdline
-            for keyword in ["mcp-feedback-enhanced", "mcp_feedback_enhanced"]
-        ):
-            return True
-
-        # 如果是 Python 進程且命令行包含相關關鍵字
-        if "python" in process_name and any(
-            keyword in cmdline for keyword in ["uvicorn", "fastapi"]
-        ):
-            return True
-
-        # 其他情況下，為了安全起見，不自動清理
-        debug_log(
-            f"進程 {process_info['name']} (PID: {process_info['pid']}) 不是 MCP 相關進程，跳過自動清理"
-        )
-        return False
 
     @staticmethod
     def get_port_status(port: int, host: str = "127.0.0.1") -> dict[str, Any]:

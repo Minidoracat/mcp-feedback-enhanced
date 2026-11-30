@@ -77,9 +77,6 @@ class WebUIManager:
         else:
             debug_log(f"未設定 MCP_WEB_PORT 環境變數，使用預設端口 {preferred_port}")
 
-        # 使用增強的端口管理，測試模式下禁用自動清理避免權限問題
-        auto_cleanup = os.environ.get("MCP_TEST_MODE", "").lower() != "true"
-
         if port is not None:
             # 如果明確指定了端口，使用指定的端口
             self.port = port
@@ -91,7 +88,7 @@ class WebUIManager:
                     debug_log("測試模式：自動尋找替代端口")
                     original_port = self.port
                     self.port = PortManager.find_free_port_enhanced(
-                        preferred_port=self.port, auto_cleanup=False, host=self.host
+                        preferred_port=self.port, host=self.host
                     )
                     if self.port != original_port:
                         debug_log(f"自動切換到可用端口: {original_port} → {self.port}")
@@ -106,7 +103,7 @@ class WebUIManager:
         else:
             # 使用增強的端口管理
             self.port = PortManager.find_free_port_enhanced(
-                preferred_port=preferred_port, auto_cleanup=auto_cleanup, host=self.host
+                preferred_port=preferred_port, host=self.host
             )
         # 每次啟動一個 token，只放在開給瀏覽器的網址，之後靠 HttpOnly cookie 驗證
         # （GHSA-r627-jm6x-pj5r）。AI 每次呼叫沿用同一個，已開的分頁才能繼續更新
@@ -474,7 +471,6 @@ class WebUIManager:
                         try:
                             new_port = PortManager.find_free_port_enhanced(
                                 preferred_port=self.port,
-                                auto_cleanup=False,  # 不自動清理其他進程
                                 host=self.host,
                             )
                             debug_log(f"自動切換端口: {self.port} → {new_port}")

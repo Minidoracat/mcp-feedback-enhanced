@@ -3,13 +3,13 @@
 
 測試 PortManager 類的各項功能，包括：
 - 端口可用性檢測
-- 進程查找和清理
+- 進程查找
 - 增強端口查找
 """
 
 import socket
-import time
-from unittest.mock import patch
+import subprocess
+import sys
 
 import pytest
 
@@ -53,9 +53,7 @@ class TestPortManager:
             preferred_port = s.getsockname()[1]
 
         # 測試是否返回偏好端口
-        result_port = PortManager.find_free_port_enhanced(
-            preferred_port=preferred_port, auto_cleanup=False
-        )
+        result_port = PortManager.find_free_port_enhanced(preferred_port=preferred_port)
         assert result_port == preferred_port
 
     def test_find_free_port_enhanced_preferred_occupied(self):
@@ -70,7 +68,7 @@ class TestPortManager:
         try:
             # 測試是否返回其他可用端口
             result_port = PortManager.find_free_port_enhanced(
-                preferred_port=occupied_port, auto_cleanup=False
+                preferred_port=occupied_port
             )
             assert result_port != occupied_port
             assert result_port > occupied_port  # 應該向上查找
@@ -193,35 +191,34 @@ class TestPortManager:
             for server in servers:
                 server.close()
 
-    @patch("mcp_feedback_enhanced.web.utils.port_manager.psutil.Process")
-    def test_should_cleanup_process_mcp_process(self, mock_process):
-        """測試是否應該清理 MCP 相關進程"""
-        # 模擬 MCP 相關進程
-        process_info = {
-            "pid": 1234,
-            "name": "python.exe",
-            "cmdline": "python -m mcp-feedback-enhanced test --web",
-            "create_time": time.time(),
-            "status": "running",
-        }
+    def test_occupied_preferred_port_never_terminates_the_owner(self):
+        """偏好埠被別的服務佔用時改找其他埠，不終止佔用者（使用者自己的 uvicorn 或另一個 MCP 實例）"""
+        listener = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import socket,time;s=socket.socket();s.bind(('127.0.0.1',0));s.listen();"
+                "print(s.getsockname()[1],flush=True);time.sleep(30)",
+                # 舊版會終止命令列含這兩個字的行程
+                "uvicorn",
+                "mcp-feedback-enhanced",
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert listener.stdout is not None
+            occupied_port = int(listener.stdout.readline())
 
-        result = PortManager._should_cleanup_process(process_info)
-        assert result is True
+            result_port = PortManager.find_free_port_enhanced(
+                preferred_port=occupied_port
+            )
 
-    @patch("mcp_feedback_enhanced.web.utils.port_manager.psutil.Process")
-    def test_should_cleanup_process_other_process(self, mock_process):
-        """測試是否應該清理其他進程"""
-        # 模擬其他進程
-        process_info = {
-            "pid": 5678,
-            "name": "chrome.exe",
-            "cmdline": "chrome --new-window",
-            "create_time": time.time(),
-            "status": "running",
-        }
-
-        result = PortManager._should_cleanup_process(process_info)
-        assert result is False
+            assert result_port != occupied_port
+            assert listener.poll() is None
+        finally:
+            listener.kill()
+            listener.wait()
 
     def test_find_free_port_enhanced_max_attempts(self):
         """測試最大嘗試次數限制"""
@@ -230,7 +227,6 @@ class TestPortManager:
         try:
             result = PortManager.find_free_port_enhanced(
                 preferred_port=65000,  # 使用高端口減少衝突
-                auto_cleanup=False,
                 max_attempts=10,
             )
             assert isinstance(result, int)

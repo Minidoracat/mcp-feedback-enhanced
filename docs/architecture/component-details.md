@@ -1088,21 +1088,19 @@ class PortManager:
         """先嘗試 bind；失敗時再用 psutil 確認是否真的有處理程序在 LISTEN"""
 
     @staticmethod
-    def find_free_port_enhanced(preferred_port: int = 8765, auto_cleanup: bool = True,
-                                host: str = "127.0.0.1", max_attempts: int = 100) -> int:
-        """偏好埠可用就用；被占用且 auto_cleanup 時，只終止本專案或 uvicorn/fastapi 的
-        Python 處理程序；仍不可用就往上找 max_attempts 個，再往下找（不低於 1024），
+    def find_free_port_enhanced(preferred_port: int = 8765, host: str = "127.0.0.1",
+                                max_attempts: int = 100) -> int:
+        """偏好埠可用就用；被占用時不終止佔用的處理程序（可能是使用者自己的服務或另一個
+        正在等回饋的實例），往上找 max_attempts 個，再往下找（不低於 1024），
         都找不到拋 RuntimeError"""
 
     @staticmethod
-    def find_process_using_port(port: int) -> dict[str, Any] | None: ...
-    @staticmethod
-    def kill_process_on_port(port: int, force: bool = False) -> bool: ...
+    def find_process_using_port(port: int) -> dict[str, Any] | None: ...  # 只用於記錄
     @staticmethod
     def get_port_status(port: int, host: str = "127.0.0.1") -> dict[str, Any]: ...
 ```
 
-**埠的決定順序**（`WebUIManager.__init__`）：`MCP_WEB_PORT` 環境變數（1024–65535，或 `0` 表示由系統分配）> 預設 8765，再交給 `find_free_port_enhanced()`；`MCP_TEST_MODE=true` 時不清理占用的處理程序。`start_server()` 啟動前若埠又被占用，會以 `auto_cleanup=False` 再找一次；uvicorn 啟動時遇到「位址已在使用中」則改用下一個埠，最多重試 5 次。
+**埠的決定順序**（`WebUIManager.__init__`）：`MCP_WEB_PORT` 環境變數（1024–65535，或 `0` 表示由系統分配）> 預設 8765，再交給 `find_free_port_enhanced()`；不論是否為測試模式，都不終止佔用埠的處理程序。`start_server()` 啟動前若埠又被占用，會再找一次；uvicorn 啟動時遇到「位址已在使用中」則改用下一個埠，最多重試 5 次。
 
 ### 會話清理流程
 
