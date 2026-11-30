@@ -2,7 +2,7 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
-## [v2.8.6] - Unreleased - Image Size Limit Fix
+## [v2.8.6] - 2026-11-30 - Image Size Limit Fix
 
 ### 🌟 Highlights
 - The server now checks images against the size limit by their decoded size; the limit sent by the browser can only lower the server's cap, not turn it off.
