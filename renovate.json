@@ -28,21 +28,27 @@
       "enabled": false
     },
     {
-      "description": "安全漏洞更新優先處理（prPriority 只能放在 packageRules）",
-      "matchPackageNames": ["*"],
-      "isVulnerabilityAlert": true,
-      "prPriority": 10
-    },
-    {
       "description": "把 patch 版本更新分組，降低 PR 數量",
       "matchUpdateTypes": ["patch"],
       "groupName": "patch updates",
       "groupSlug": "patch"
     },
     {
-      "description": "執行期依賴的 major 更新需要人工確認相容性（見 #213/#217/#221/#228）",
-      "matchManagers": ["pep621", "cargo"],
+      "description": "執行期依賴的 major 更新需要人工確認相容性（見 #213/#217/#221/#228）；沒有 uv.lock 時 pyproject.toml 由 poetry manager 擷取",
+      "matchManagers": ["pep621", "poetry", "cargo"],
       "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "cargo versioning 不支援 widen（會寫出 cargo 讀不懂的 `0.29.1, ||, ^0`，#268）；replace 和 widen 一樣只在新版超出範圍時才改",
+      "matchManagers": ["cargo"],
+      "rangeStrategy": "replace"
+    },
+    {
+      "description": "cargo 的 0.x 跨 minor 是破壞性更新，Renovate 卻標成 minor；桌面殼只做維護，要先在 Dashboard 核准",
+      "matchManagers": ["cargo"],
+      "matchCurrentVersion": "/^0\\./",
+      "matchUpdateTypes": ["minor"],
       "dependencyDashboardApproval": true
     },
     {
