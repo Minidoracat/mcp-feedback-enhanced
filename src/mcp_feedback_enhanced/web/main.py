@@ -574,14 +574,17 @@ class WebUIManager:
         time.sleep(2)
 
     def open_browser(self, url: str) -> bool:
-        """開啟瀏覽器；失敗時無條件提示使用者附上網址，讓使用者能手動開啟"""
+        """開啟瀏覽器；不論成功與否都無條件印出網址（含 token）
+
+        遠端開發時瀏覽器可能開在看不到的地方，使用者要從 MCP log 複製網址、換成轉送的位址。
+        """
         try:
             opened = get_browser_opener()(url)
         except Exception as e:
             debug_log(f"無法開啟瀏覽器: {e}")
             opened = False
         if opened:
-            debug_log(f"已開啟瀏覽器：{url}")
+            user_notice(f"已開啟瀏覽器：{url}")
         else:
             user_notice(f"無法自動開啟瀏覽器，請手動開啟：{url}")
         return opened

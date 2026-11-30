@@ -12,7 +12,7 @@
 ### 🔒 安全修復
 - **修復 Web UI 的 DNS rebinding**：私下回報的 `GHSA-r627-jm6x-pj5r`。伺服器接受任何 Host header，也沒有認證。網域被改指向 `127.0.0.1` 的網頁，在瀏覽器眼中與 Web UI 同源，因此預設設定下就能讀取會話內容（AI 摘要、專案路徑、回饋紀錄、設定）；綁 `0.0.0.0` 或 `::` 時還能寫入設定、劫持 `/ws` 代替使用者提交回饋，等於對 AI agent 做 prompt injection。v2.8.2 的 Origin 檢查擋不住：讀取請求從來不檢查 Origin，而 rebinding 後 Origin 本來就等於 Host。影響 2.8.6 以前的所有版本。
   - **Host 檢查**：每個 HTTP 請求（含 `/static/*`）與 `/ws` 的主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱；不符時 HTTP 回 **400** `Invalid Host header`，`/ws` 在 `accept()` 前以代碼 4000 關閉。不比較連接埠。rebinding 的請求帶的一定是攻擊者的網域名稱，不可能是 IP 位址。
-  - **每次啟動的 token**：Web 伺服器每次啟動以 `secrets.token_urlsafe(32)` 產生一個 token，同一個 MCP server 行程裡的每次 AI 呼叫都沿用它。`GET /?token=<token>` 以 303 轉到 `/`，並設定 cookie `mcp_feedback_token_<port>`（HttpOnly、SameSite=Lax，關閉瀏覽器即失效）。頁面、`/api/*`、`/ws` 都需要這個 cookie，`/static/*` 不需要。沒有 cookie 時 `/api/*` 回 **401** `{"error": "Invalid or missing token"}`，其他頁面回三語的 401 說明頁，`/ws` 以代碼 4001 關閉。token 只在 `GET /` 的網址參數中被接受，不接受 header。
+  - **每次啟動的 token**：Web 伺服器每次啟動以 `secrets.token_urlsafe(32)` 產生一個 token，同一個 MCP server 行程裡的每次 AI 呼叫都沿用它。`GET /?token=<token>` 以 303 轉到 `/`，並設定 cookie `mcp_feedback_token_<port>`（HttpOnly、SameSite=Lax；session cookie，沒有設定到期時間，伺服器重啟後 token 就失效）。頁面、`/api/*`、`/ws` 都需要這個 cookie，`/static/*` 不需要。沒有 cookie 時 `/api/*` 回 **401** `{"error": "Invalid or missing token"}`，其他頁面回三語的 401 說明頁，`/ws` 以代碼 4001 關閉。token 只在 `GET /` 的網址參數中被接受，不接受 header。
   - **嚴格同源**：會改狀態的 `/api/*` 請求與 `/ws`，Origin 的 host:port 必須等於 Host header，取代 v2.8.2 的規則（loopback 名稱加伺服器連接埠；只有綁萬用位址時才比 Host）。沒有 Origin 的請求與桌面 WebView 來源照舊放行；403（`/ws` 為代碼 4003）與 415 不變。
   - 仍然存在的已知限制（以同一個使用者身分執行的本機程式讀得到 token、token 會出現在瀏覽器的命令列、cookie 不分連接埠、綁 `0.0.0.0` 時 token 走明文 HTTP）列在 [SECURITY.md](https://github.com/Minidoracat/mcp-feedback-enhanced/blob/main/SECURITY.md)。
   - 感謝回報者提供詳盡的分析。
@@ -24,9 +24,9 @@
 ### 📋 使用說明
 - **書籤與手動輸入的 `http://localhost:8765`** 現在會看到 401 說明頁：請 AI 再呼叫一次 `interactive_feedback`，就會自動開啟正確的網址。瀏覽器必須允許 cookie。
 - **MCP 伺服器重啟後**，舊分頁連不回去；AI 下次呼叫時會開新網址。
-- **網址在哪裡看**：瀏覽器開不了時，MCP log（stderr）一律印出「無法自動開啟瀏覽器，請手動開啟：<網址>」；`MCP_DEBUG=true` 時除錯日誌也會印出網址。遠端使用時，複製含 `?token=` 的網址，把主機與連接埠換成你轉送後的位址。
+- **網址在哪裡看**：伺服器每次自動開啟瀏覽器，MCP log（stderr）都會印出含 token 的網址，不需要 `MCP_DEBUG`：成功時印「已開啟瀏覽器：<網址>」，失敗時印「無法自動開啟瀏覽器，請手動開啟：<網址>」。遠端使用時，複製含 `?token=` 的網址，把主機與連接埠換成你轉送後的位址。
 - **用 `curl` 監控服務**：回 401 代表服務在跑。
-- **新環境變數 `MCP_WEB_ALLOWED_HOSTS`**：Host header 額外允許的主機名稱（逗號分隔、不含連接埠、不分大小寫、不支援萬用字元），用於透過 `localhost`、IP 位址、`MCP_WEB_HOST` 以外的主機名稱開啟 Web UI。
+- **用主機名稱開 Web UI 現在需要 `MCP_WEB_ALLOWED_HOSTS`**：以前用主機名稱（例如 `devbox.lan`、Tailscale MagicDNS、`.local` 名稱）開 Web UI 的人，升級後會看到 **400** `Invalid Host header. Open the Web UI by IP address or localhost, or list this host name in MCP_WEB_ALLOWED_HOSTS.`。請改用 IP 位址或 `localhost`，或把名稱加進新環境變數 `MCP_WEB_ALLOWED_HOSTS`（逗號分隔、不含連接埠、不分大小寫、不支援萬用字元）。`localhost`、任何 IP 位址與 `MCP_WEB_HOST` 的值一律允許。
 
 ### ✅ 測試
 - `test_host_and_token.py` —— 以 rebinding 的 Host 重放回報中的讀取、寫入與 `/ws` 請求，確認回 400／4000；涵蓋 token 換 cookie、沒有 cookie 時的 401／4001，以及 SSH 轉送到不同連接埠的端到端流程。

@@ -309,7 +309,7 @@ A: **Use SSH port forwarding** (secure, nothing exposed):
 2. Set up SSH port forwarding (the local port does not have to match the remote one):
    - **VS Code Remote SSH**: Press `Ctrl+Shift+P` → "Forward a Port" → Enter `8765`
    - **Cursor SSH Remote**: Manually add port forwarding rule (port 8765)
-3. Wait for the AI to call `interactive_feedback`. If no browser opens, the MCP log prints the URL, which contains a token: `http://127.0.0.1:8765/?token=…`
+3. Wait for the AI to call `interactive_feedback`. Every time it opens the browser, the MCP log prints the URL with its token (no `MCP_DEBUG` needed): `http://127.0.0.1:8765/?token=…`
 4. Copy that whole URL, replace `127.0.0.1:8765` with your forwarded local address (e.g. `localhost:8765`, or `localhost:9999` after `ssh -L 9999:localhost:8765`), and open it in your local browser. The token is required: plain `http://localhost:8765` shows a "This address needs a token" page.
 
 > ⚠️ Older READMEs recommended `MCP_WEB_HOST=0.0.0.0` to expose the service directly. **Still not recommended**:

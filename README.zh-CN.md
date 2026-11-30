@@ -306,7 +306,7 @@ A: **建议使用 SSH 端口转发**（安全，不暴露服务）：
 2. 设置 SSH 端口转发（本地端口不必和远程相同）：
    - **VS Code Remote SSH**: 按 `Ctrl+Shift+P` → "Forward a Port" → 输入 `8765`
    - **Cursor SSH Remote**: 手动添加端口转发规则（端口 8765）
-3. 等 AI 调用 `interactive_feedback`。浏览器没有打开时，MCP log 会打印含 token 的网址：`http://127.0.0.1:8765/?token=…`
+3. 等 AI 调用 `interactive_feedback`。每次打开浏览器，MCP log 都会打印含 token 的网址（不需要 `MCP_DEBUG`）：`http://127.0.0.1:8765/?token=…`
 4. 复制整段网址，把 `127.0.0.1:8765` 换成你转发后的本地地址（例如 `localhost:8765`；用 `ssh -L 9999:localhost:8765` 时是 `localhost:9999`），在本地浏览器打开。网址一定要带 token：只打开 `http://localhost:8765` 会看到「这个网址需要 token」的说明页。
 
 > ⚠️ 旧版 README 曾建议设置 `MCP_WEB_HOST=0.0.0.0` 直接对外开放。**仍然不建议**：

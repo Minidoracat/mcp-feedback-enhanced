@@ -79,7 +79,9 @@ requests were never Origin-checked, and after rebinding the `Origin` equals the
    desktop shell via `MCP_WEB_URL` — is `http://127.0.0.1:<port>/?token=<token>`.
    `GET /?token=<token>` answers with a 303 redirect to `/` and sets the cookie
    `mcp_feedback_token_<port>` (the port the browser sees; HttpOnly,
-   SameSite=Lax, Path=/, cleared when the browser closes), so the token does not
+   SameSite=Lax, Path=/; a session cookie with no expiry date — a browser that
+   restores the previous session may keep it, but the token stops working once
+   the server restarts), so the token does not
    stay in the address bar. Every later request — pages, `/api/*` and `/ws` —
    needs that cookie; only `/static/*` does not. Without it, `/api/*` returns
    **401** `{"error": "Invalid or missing token"}`, other pages return a 401 help
@@ -102,12 +104,18 @@ open, or the invalid `http://:::8765`.
 
 - Bookmarks and a hand-typed `http://localhost:8765` now show the 401 help page.
   Ask the AI to call `interactive_feedback` again and the right URL opens on its own.
+- If you opened the Web UI through a host name (for example `devbox.lan`, a
+  Tailscale MagicDNS name or a `.local` name), you now get **400**
+  `Invalid Host header. Open the Web UI by IP address or localhost, or list this host
+  name in MCP_WEB_ALLOWED_HOSTS.` Use the IP address or `localhost` instead, or add
+  the name to `MCP_WEB_ALLOWED_HOSTS`.
 - After the MCP server restarts, old tabs cannot reconnect; the next AI call opens
   a new URL.
 - The browser must accept cookies for the Web UI.
-- If the browser cannot be opened, the MCP log (stderr) always prints
-  `無法自動開啟瀏覽器，請手動開啟：<URL>` ("cannot open the browser automatically,
-  please open: <URL>"); with `MCP_DEBUG=true` the debug log prints the URL as well.
+- Every time the server opens the browser, the MCP log (stderr) prints the URL with
+  its token, without needing `MCP_DEBUG`: `已開啟瀏覽器：<URL>` ("browser opened:
+  <URL>") when it succeeds, or `無法自動開啟瀏覽器，請手動開啟：<URL>` ("cannot open
+  the browser automatically, please open: <URL>") when it fails.
   For remote work, copy the URL with `?token=` and replace the host and port with
   your forwarded address.
 - Forwarding to a different local port (for example

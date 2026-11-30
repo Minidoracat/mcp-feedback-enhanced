@@ -232,7 +232,7 @@ def get_i18n_manager() -> I18nManager: ...
 - **分類日誌**: 不同模組使用不同前綴
 - **安全輸出**: 輸出到 stderr 避免干擾 MCP 通訊
 - **編碼處理**: stderr 無法編碼時改以 ASCII 替代字元輸出，stderr 不存在時靜默略過
-- **使用者提示**: `user_notice()` 不受 `MCP_DEBUG` 控制，用於「請手動開啟網址」這類必須讓使用者看到的訊息
+- **使用者提示**: `user_notice()` 不受 `MCP_DEBUG` 控制，用於「已開啟瀏覽器：<網址>」「無法自動開啟瀏覽器，請手動開啟：<網址>」這類必須讓使用者看到的訊息
 
 **使用方式**：
 ```python
@@ -285,7 +285,7 @@ async def smart_open_browser(self, url: str) -> bool:
     """有活躍分頁就送 session_updated 通知，否則呼叫 open_browser()"""
 
 def open_browser(self, url: str) -> bool:
-    """呼叫 smart_browser_open()；開不了時用 user_notice() 在 stderr 印出網址"""
+    """呼叫 smart_browser_open()；不論成功與否都用 user_notice() 在 stderr 印出含 token 的網址"""
 
 async def launch_desktop_app(self, url: str) -> bool:
     """桌面模式啟動桌面殼"""

@@ -307,7 +307,7 @@ A: **建議使用 SSH 連接埠轉送**（安全，不暴露服務）：
 2. 設定 SSH 連接埠轉送（本機連接埠不必和遠端相同）：
    - **VS Code Remote SSH**: 按 `Ctrl+Shift+P` → "Forward a Port" → 輸入 `8765`
    - **Cursor SSH Remote**: 手動加入連接埠轉送規則（連接埠 8765）
-3. 等 AI 呼叫 `interactive_feedback`。瀏覽器沒有開啟時，MCP log 會印出含 token 的網址：`http://127.0.0.1:8765/?token=…`
+3. 等 AI 呼叫 `interactive_feedback`。每次開啟瀏覽器，MCP log 都會印出含 token 的網址（不需要 `MCP_DEBUG`）：`http://127.0.0.1:8765/?token=…`
 4. 複製整段網址，把 `127.0.0.1:8765` 換成你轉送後的本機位址（例如 `localhost:8765`；用 `ssh -L 9999:localhost:8765` 時是 `localhost:9999`），在本機瀏覽器開啟。網址一定要帶 token：只開 `http://localhost:8765` 會看到「這個網址需要 token」的說明頁。
 
 > ⚠️ 舊版 README 曾建議設定 `MCP_WEB_HOST=0.0.0.0` 直接對外開放。**仍然不建議**：

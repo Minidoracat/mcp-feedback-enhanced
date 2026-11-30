@@ -66,7 +66,7 @@ def get_system_info() -> str
 
 每個 HTTP 請求與 `/ws` 依序檢查（中介層 `guard_requests`，`/ws` 在端點內自行檢查）：
 
-1. **Host header**：主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱（不比較埠），否則 HTTP 回 `400 Invalid Host header`，`/ws` 在 accept 前以代碼 `4000` 關閉。`/static/*` 也檢查。
+1. **Host header**：主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱（不比較埠），否則 HTTP 回 `400`，內文為 `Invalid Host header. Open the Web UI by IP address or localhost, or list this host name in MCP_WEB_ALLOWED_HOSTS.`（不回顯 Host 值），`/ws` 在 accept 前以代碼 `4000` 關閉。`/static/*` 也檢查。
 2. **token cookie**：除 `/static/*` 與帶正確 `?token=` 的 `GET /` 外，都要 cookie `mcp_feedback_token_<port>`（`<port>` 是瀏覽器看到的埠）。沒有或錯誤時 `/api/*` 回 `401` `{"error": "Invalid or missing token"}`，其他頁面回 401 說明頁，`/ws` 以代碼 `4001` 關閉。token 只從 `GET /` 的 query 接受，不接受 header。
 3. **Origin／Content-Type**：非 GET/HEAD/OPTIONS 的 `/api/*` 與 `/ws`，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（嚴格同源，否則 `403`／代碼 `4003`）；沒有 Origin 的請求與桌面 WebView 來源放行。非 GET/HEAD/OPTIONS 的 `/api/*` 另外必須是 `Content-Type: application/json`（否則 `415`）。
 
@@ -75,7 +75,7 @@ def get_system_info() -> str
 #### GET /
 回饋頁面主入口。
 
-- 帶 `?token=<token>` 且 token 正確時，回 `303 See Other` 轉到 `/`，並設 cookie `mcp_feedback_token_<port>`（HttpOnly、SameSite=Lax、Path=/，關閉瀏覽器即失效），token 因此不留在網址列
+- 帶 `?token=<token>` 且 token 正確時，回 `303 See Other` 轉到 `/`，並設 cookie `mcp_feedback_token_<port>`（HttpOnly、SameSite=Lax、Path=/；session cookie，沒有設定到期時間，伺服器重啟後 token 就失效），token 因此不留在網址列
 - 已有正確 cookie 時，有活躍會話渲染回饋頁面（`feedback.html`），沒有時渲染等待頁面（`index.html`）
 - 其他情況回 401 說明頁（三語），說明如何取得含 token 的網址
 

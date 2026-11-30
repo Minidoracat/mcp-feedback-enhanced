@@ -70,6 +70,8 @@ class TestIsAllowedHost:
             "127.0.0.1:notaport",
             "evil.example@127.0.0.1:8765",  # userinfo
             "127.0.0.1:8765/evil",
+            "127.0.0.1:8765#",  # 空 fragment 也不收
+            "127.0.0.1:8765?",
         ],
     )
     def test_rebinding_and_malformed_hosts_rejected(self, host_header, bound):
@@ -162,6 +164,7 @@ class TestToken:
 
         assert response.status_code == 303
         assert response.headers["location"] == "/"
+        assert response.headers["cache-control"] == "no-store"
         set_cookie = response.headers["set-cookie"].lower()
         assert set_cookie.startswith(
             f"mcp_feedback_token_{manager.port}={manager.auth_token.lower()};"
@@ -183,6 +186,7 @@ class TestToken:
         for path in _routes(manager, "GET"):
             response = client.get(path)
             assert response.status_code == 401, path
+            assert response.headers["cache-control"] == "no-store", path
             assert SUMMARY not in response.text, path
         for path in _routes(manager, "POST"):
             response = client.post(path, json={"content": "x"}, headers=same_origin)
@@ -209,8 +213,10 @@ class TestToken:
         """通知圖示等靜態檔不保證帶 cookie"""
         assert _client(manager).get("/static/css/styles.css").status_code == 200
 
-    @pytest.mark.parametrize("cookie", [{}, {"cookie": "mcp_feedback_token_1=wrong"}])
-    def test_websocket_without_token_rejected(self, manager, cookie):
+    @pytest.mark.parametrize("value", [None, "wrong"])
+    def test_websocket_without_token_rejected(self, manager, value):
+        name = f"mcp_feedback_token_{manager.port}"
+        cookie = {} if value is None else {"cookie": f"{name}={value}"}
         ws_url = f"ws://127.0.0.1:{manager.port}/ws"
 
         with pytest.raises(WebSocketDisconnect) as exc_info:
@@ -258,3 +264,14 @@ class TestServerUrl:
             f"http://{expected_host}:{web_ui_manager.port}/"
             f"?token={web_ui_manager.auth_token}"
         )
+
+    def test_token_is_random_per_server(self, web_ui_manager, monkeypatch):
+        """每次啟動一個新 token；寫死或可預測就等於沒有"""
+        from mcp_feedback_enhanced.web.main import WebUIManager
+
+        monkeypatch.setenv("MCP_TEST_MODE", "true")
+        monkeypatch.setenv("MCP_WEB_HOST", "127.0.0.1")
+        monkeypatch.setenv("MCP_WEB_PORT", "0")
+
+        assert WebUIManager().auth_token != web_ui_manager.auth_token
+        assert len(web_ui_manager.auth_token) >= 43  # token_urlsafe(32)

@@ -40,17 +40,19 @@ When the AI model calls the `interactive_feedback` tool, the system will automat
 
 ### Step 3: Check Port and Connect
 
-If the browser doesn't launch automatically, you need to manually connect to the Web UI. The MCP log
-then always prints `無法自動開啟瀏覽器，請手動開啟：<URL>` ("cannot open the browser automatically,
-please open: <URL>"); the URL contains a token, for example `http://127.0.0.1:8765/?token=…`.
+Every time the server opens the browser, the MCP log prints the Web UI URL with its token, without needing
+Debug mode: `已開啟瀏覽器：<URL>` ("browser opened: <URL>") on success, or `無法自動開啟瀏覽器，請手動開啟：<URL>`
+("cannot open the browser automatically, please open: <URL>") on failure — for example
+`http://127.0.0.1:8765/?token=…`. If the browser doesn't launch automatically, or it opened on the remote
+machine where you cannot see it, connect manually with that URL.
 
 #### Method 1: Check Port Forwarding
 Check your SSH Remote environment's port forwarding settings to find the corresponding local port:
 
 ![Connect to URL](../images/ssh-remote-connect-url.png)
 
-#### Method 2: Use Debug Mode
-Enable Debug mode in your IDE, select "Output" → "MCP Log" to see the Web UI URL (with its `?token=` part):
+#### Method 2: Check the MCP Log
+In your IDE, select "Output" → "MCP Log" to see the Web UI URL (with its `?token=` part). Debug mode is not required:
 
 ![Debug Mode Port View](../images/ssh-remote-debug-port.png)
 
@@ -83,7 +85,7 @@ Enable Debug mode in your IDE, select "Output" → "MCP Log" to see the Web UI U
 ### ✅ Correct Process
 1. Wait for AI model to call MCP tool
 2. System automatically starts Web UI
-3. Check port forwarding or Debug logs
+3. Check port forwarding and the MCP log
 4. Open the URL from the MCP log (with its token) in your local browser, using the forwarded local address
 
 ## Frequently Asked Questions
@@ -92,13 +94,13 @@ Enable Debug mode in your IDE, select "Output" → "MCP Log" to see the Web UI U
 A: SSH Remote environment is headless with no graphical interface, so browsers cannot be launched directly. You need to access through port forwarding in your local browser.
 
 ### Q: How to confirm if Web UI started successfully?
-A: Check IDE's Debug output or MCP Log. If you see "Web UI started" message, it means successful startup.
+A: Check the MCP Log. Each time the Web UI is opened, it prints `已開啟瀏覽器：<URL>` ("browser opened: <URL>") or `無法自動開啟瀏覽器，請手動開啟：<URL>` ("cannot open the browser automatically, please open: <URL>"). Either line means the server is running.
 
 ### Q: What if the port is occupied?
 A: Modify the port number in MCP settings, or wait for the system to automatically select another available port.
 
 ### Q: Can't find port forwarding settings?
-A: Check your SSH Remote tool documentation, or use Debug mode to view the URL in MCP Log.
+A: Check your SSH Remote tool documentation, or copy the URL from the MCP log (printed every time the browser is opened; Debug mode is not required).
 
 ### Q: I see a page titled "This address needs a token". What now?
 A: Since v2.9.0 the Web UI only accepts the URL the server opens, which carries a token generated each time the MCP server starts. Bookmarks, a hand-typed `http://localhost:8765`, and tabs left open from before an MCP server restart show this page. **Solution**:

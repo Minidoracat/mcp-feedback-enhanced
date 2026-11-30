@@ -71,12 +71,18 @@ _DESKTOP_ORIGINS = frozenset(
 )
 _AUTH_COOKIE_PREFIX = "mcp_feedback_token_"
 _NO_STORE = {"Cache-Control": "no-store"}
+# 不回顯 Host 值，只說怎麼改
+_INVALID_HOST_MESSAGE = (
+    "Invalid Host header. Open the Web UI by IP address or localhost,"
+    " or list this host name in MCP_WEB_ALLOWED_HOSTS."
+)
 
 
 def _split_host(host_header: str) -> tuple[str, int | None]:
     """拆出 Host header 的主機名稱（小寫）與埠；不是 host[:port] 格式時丟 ValueError"""
     parts = urlsplit(f"//{host_header}")
-    if parts.username is not None or parts.path or parts.query or parts.fragment:
+    # netloc 必須是整個值：連空的 ?、# 或 / 都不收；也不收 userinfo
+    if parts.netloc != host_header or parts.username is not None:
         raise ValueError(f"not a host[:port]: {host_header!r}")
     return (parts.hostname or "").lower(), parts.port
 
@@ -212,11 +218,11 @@ def setup_routes(manager: "WebUIManager"):
         跨站網頁不需 preflight 就能送出 text/plain 等 simple request；
         要求 application/json 會逼它先 preflight，而本服務不核准任何 CORS。
         """
-        path = request.url.path
+        path = request.scope["path"]  # 與路由比對用的值相同，不經 Host 重組的 URL
         host_header = request.headers.get("host", "")
         if not is_allowed_host(host_header, manager.host, manager.allowed_hosts):
             debug_log(f"拒絕 Host 不受信任的 {request.method} {path}")
-            return PlainTextResponse("Invalid Host header", status_code=400)
+            return PlainTextResponse(_INVALID_HOST_MESSAGE, status_code=400)
 
         # 通知圖示等靜態檔不保證帶 cookie，也沒有會話資料
         if not path.startswith("/static/"):
@@ -224,7 +230,7 @@ def setup_routes(manager: "WebUIManager"):
             if request.method == "GET" and path == "/":
                 query_token = request.query_params.get("token")
                 if _token_matches(query_token, manager.auth_token):
-                    # 換成 cookie 再轉回 /，token 不留在網址列、瀏覽紀錄與 Referer
+                    # 換成 cookie 再轉回 /，token 不留在網址列與 Referer
                     response = RedirectResponse("/", status_code=303, headers=_NO_STORE)
                     response.set_cookie(
                         cookie_name, manager.auth_token, httponly=True, samesite="lax"
