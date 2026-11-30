@@ -2,7 +2,7 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
-## [v2.9.1] - Unreleased - Web UI Hardening and an IPv6 Startup Fix
+## [v2.9.1] - 2026-11-30 - Web UI Hardening and an IPv6 Startup Fix
 
 ### 🌟 Highlights
 - Other web pages can no longer show the Web UI inside a frame, and the unused API documentation pages are off.
