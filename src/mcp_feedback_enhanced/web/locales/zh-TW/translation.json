@@ -242,7 +242,6 @@
         "reconnecting": "重新連線中... (第{attempt}次)",
         "connectionFailed": "連線失敗",
         "connectionError": "連線錯誤",
-        "noActiveSession": "沒有活躍會話",
         "maxReconnectReached": "WebSocket 連線失敗，請重新整理頁面重試",
         "latency": "延遲",
         "connectionTime": "連線時間",

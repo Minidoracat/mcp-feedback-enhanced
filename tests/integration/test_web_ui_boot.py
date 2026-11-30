@@ -64,7 +64,7 @@ class TestSessionApi:
     async def test_current_session_api_without_session(self, web_client):
         response = web_client.get("/api/current-session")
 
-        assert response.status_code in (200, 404)
+        assert response.status_code == 404
 
     @pytest.mark.asyncio
     async def test_current_session_api_reports_no_command_logs(

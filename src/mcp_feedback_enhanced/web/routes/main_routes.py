@@ -60,15 +60,8 @@ def load_user_layout_settings() -> str:
 # 2. token：每次啟動產生一個，只放在開給瀏覽器的網址，換成 HttpOnly cookie 後才驗證。
 # 3. Origin 與 Content-Type：只查會改狀態的請求與 /ws。瀏覽器開 WebSocket、送 simple
 #    request 都不受 same-origin policy 限制（CSWSH、GHSA-x999-258q-h9mh）。
-# 桌面應用與非瀏覽器客戶端不會送 Origin，這種情況放行。
-# Tauri WebView 依平台使用不同的自訂 scheme
-_DESKTOP_ORIGINS = frozenset(
-    {
-        "tauri://localhost",
-        "https://tauri.localhost",
-        "http://tauri.localhost",
-    }
-)
+# 非瀏覽器客戶端不會送 Origin，這種情況放行。桌面殼在視窗頂層直接載入
+# http://127.0.0.1:<port>，Origin 本來就等於 Host，不需要另外放行。
 _AUTH_COOKIE_PREFIX = "mcp_feedback_token_"
 _NO_STORE = {"Cache-Control": "no-store"}
 # 不回顯 Host 值，只說怎麼改
@@ -140,8 +133,8 @@ def is_allowed_origin(origin: str, host_header: str) -> bool:
     Returns:
         bool: True 表示允許
     """
-    # 非瀏覽器客戶端（桌面應用、CLI 工具）不會帶 Origin
-    if not origin or origin in _DESKTOP_ORIGINS:
+    # 非瀏覽器客戶端（CLI 工具等）不會帶 Origin
+    if not origin:
         return True
 
     parts = urlsplit(origin)
@@ -261,7 +254,10 @@ def setup_routes(manager: "WebUIManager"):
                     status_code=415,
                     content={"error": "Content-Type must be application/json"},
                 )
-        return await call_next(request)
+        response = await call_next(request)
+        # 同主機其他埠的網頁與本服務同站，iframe 會帶著 cookie 載入；一律不給嵌入（#270）
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
 
     @manager.app.get("/", response_class=HTMLResponse)
     async def index(request: Request):

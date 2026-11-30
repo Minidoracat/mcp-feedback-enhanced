@@ -7,6 +7,7 @@ import asyncio
 import time
 
 import pytest
+from fastapi import WebSocketDisconnect
 
 from tests.fixtures.test_data import TestData
 from tests.helpers.test_utils import TestUtils
@@ -41,9 +42,8 @@ class TestWebUIIntegration:
                 assert "MCP Feedback Enhanced" in text
 
             # 測試靜態文件
-            async with session.get(f"{base_url}/static/css/style.css") as response:
-                # 可能返回 200 或 404，但不應該是服務器錯誤
-                assert response.status in [200, 404]
+            async with session.get(f"{base_url}/static/css/styles.css") as response:
+                assert response.status == 200
 
     @pytest.mark.asyncio
     async def test_session_api_integration(
@@ -220,40 +220,17 @@ class TestWebUIErrorHandling:
             async with session.get(f"{base_url}/api/current-session") as response:
                 assert response.status == 404  # 或其他適當的狀態碼
 
-    @pytest.mark.asyncio
-    async def test_websocket_without_session(self, web_ui_manager, auth_cookies):
-        """測試無會話時的 WebSocket 連接"""
-        import aiohttp
-
-        # 確保沒有活躍會話
+    def test_websocket_without_session(self, web_ui_manager, web_client):
+        """沒有活躍會話時 /ws 在 accept 前以 4004 關閉（真的瀏覽器看到的是握手 403）"""
         web_ui_manager.clear_current_session()
 
-        # 啟動服務器
-        web_ui_manager.start_server()
-        await asyncio.sleep(3)
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with web_client.websocket_connect(
+                f"ws://127.0.0.1:{web_ui_manager.port}/ws"
+            ):
+                pass
 
-        ws_url = f"ws://{web_ui_manager.host}:{web_ui_manager.port}/ws"
-
-        async with aiohttp.ClientSession(cookies=auth_cookies) as session:
-            try:
-                async with session.ws_connect(ws_url) as ws:
-                    # 連接應該被拒絕或立即關閉
-                    msg = await asyncio.wait_for(ws.receive(), timeout=5)
-
-                    if msg.type == aiohttp.WSMsgType.CLOSE:
-                        # 連接被關閉是預期的
-                        assert True
-                    # 如果收到消息，應該是錯誤消息
-                    elif msg.type == aiohttp.WSMsgType.TEXT:
-                        data = msg.json()
-                        assert "error" in data or data.get("type") == "error"
-
-            except aiohttp.WSServerHandshakeError:
-                # WebSocket 握手失敗也是預期的
-                assert True
-            except TimeoutError:
-                # 超時也可能是預期的行為
-                assert True
+        assert exc_info.value.code == 4004
 
     @pytest.mark.asyncio
     async def test_real_server_requires_trusted_host_and_token(

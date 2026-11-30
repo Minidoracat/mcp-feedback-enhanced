@@ -97,7 +97,9 @@ class WebUIManager:
                         debug_log(f"自動切換到可用端口: {original_port} → {self.port}")
         elif preferred_port == 0:
             # 如果偏好端口為 0，使用系統自動分配
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # IPv6 位址要開 AF_INET6 的 socket（#271）；主機名稱照舊用 IPv4 解析
+            family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
+            with socket.socket(family, socket.SOCK_STREAM) as s:
                 s.bind((self.host, 0))
                 self.port = s.getsockname()[1]
             debug_log(f"系統自動分配端口: {self.port}")
@@ -115,7 +117,13 @@ class WebUIManager:
             for name in os.getenv("MCP_WEB_ALLOWED_HOSTS", "").split(",")
             if name.strip()
         )
-        self.app = FastAPI(title="MCP Feedback Enhanced")
+        # 不提供 /docs、/redoc、/openapi.json：用不到，/docs 還會從 CDN 載入 JS（#270）
+        self.app = FastAPI(
+            title="MCP Feedback Enhanced",
+            docs_url=None,
+            redoc_url=None,
+            openapi_url=None,
+        )
 
         # 設置壓縮和緩存中間件
         self._setup_compression_middleware()

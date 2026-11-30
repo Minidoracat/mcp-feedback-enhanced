@@ -186,15 +186,10 @@
             this.connectionMonitor.stopMonitoring();
         }
 
-        // 處理不同的關閉原因
-        if (event.code === 4004) {
-            const noActiveSessionMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.noActiveSession') : '沒有活躍會話';
-            this.updateConnectionStatus('disconnected', noActiveSessionMessage);
-        } else {
-            const disconnectedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.disconnected') : '已斷線';
-            this.updateConnectionStatus('disconnected', disconnectedMessage);
-            this.handleReconnection(event);
-        }
+        // 伺服器拒絕連線（含沒有活躍會話）都在 accept 前，瀏覽器只收到 1006，分不出原因
+        const disconnectedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.disconnected') : '已斷線';
+        this.updateConnectionStatus('disconnected', disconnectedMessage);
+        this.handleReconnection(event);
 
         // 調用外部回調
         if (this.onClose) {

@@ -95,8 +95,8 @@ class CompressionConfig:
             headers["Cache-Control"] = f"public, max-age={self.static_cache_max_age}"
             headers["Expires"] = self._get_expires_header(self.static_cache_max_age)
         elif path.startswith("/api/") and self.api_cache_max_age > 0:
-            # API 緩存（如果啟用）
-            headers["Cache-Control"] = f"public, max-age={self.api_cache_max_age}"
+            # API 要 token 才拿得到：只讓瀏覽器自己快取，不給共用快取存（#270）
+            headers["Cache-Control"] = f"private, max-age={self.api_cache_max_age}"
             headers["Expires"] = self._get_expires_header(self.api_cache_max_age)
         else:
             # 其他路徑不緩存

@@ -12,6 +12,7 @@ GET 不帶 Origin，綁 0.0.0.0 時 Origin 又等於 Host，舊版的 Origin 檢
 3. 寫入與 /ws 的 Origin 必須與 Host 同源
 """
 
+import socket
 from pathlib import Path
 
 import pytest
@@ -275,3 +276,38 @@ class TestServerUrl:
 
         assert WebUIManager().auth_token != web_ui_manager.auth_token
         assert len(web_ui_manager.auth_token) >= 43  # token_urlsafe(32)
+
+    def test_port_zero_on_ipv6_wildcard(self, monkeypatch):
+        """#271：MCP_WEB_PORT=0 時用 IPv4 socket 綁 :: 選埠，啟動時丟 socket.gaierror"""
+        from mcp_feedback_enhanced.web.main import WebUIManager
+
+        try:
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+                probe.bind(("::", 0))
+        except OSError:
+            pytest.skip("這台機器不能綁 IPv6 位址")
+        monkeypatch.setenv("MCP_TEST_MODE", "true")
+        monkeypatch.setenv("MCP_WEB_HOST", "::")
+        monkeypatch.setenv("MCP_WEB_PORT", "0")
+
+        assert WebUIManager().port > 0
+
+
+class TestHardening:
+    """#270：關掉 API 文件頁、不給其他網頁嵌入"""
+
+    @pytest.mark.parametrize(
+        "path", ["/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"]
+    )
+    def test_api_docs_disabled(self, manager, path):
+        """要帶 cookie 才看得出差別：沒 cookie 本來就是 401"""
+        response = _client(manager).get(path, headers=_cookie(manager))
+
+        assert response.status_code == 404
+
+    def test_pages_cannot_be_framed(self, manager):
+        """同主機其他埠的網頁算同站，iframe 會帶 cookie 載入完整 UI"""
+        response = _client(manager).get("/", headers=_cookie(manager))
+
+        assert response.status_code == 200
+        assert response.headers["content-security-policy"] == "frame-ancestors 'none'"

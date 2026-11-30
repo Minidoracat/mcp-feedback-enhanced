@@ -66,7 +66,7 @@ class TestAllowsLegitimateOrigin:
     @pytest.mark.parametrize(
         ("origin", "host_header"),
         [
-            ("http://127.0.0.1:8765", HOST_HEADER),
+            ("http://127.0.0.1:8765", HOST_HEADER),  # 桌面殼直接載入這個網址
             ("https://127.0.0.1:8765", HOST_HEADER),
             ("http://localhost:8765", "localhost:8765"),
             ("http://[::1]:8765", "[::1]:8765"),
@@ -80,16 +80,8 @@ class TestAllowsLegitimateOrigin:
         assert is_allowed_origin(origin, host_header) is True
 
     def test_missing_origin_allowed(self):
-        """非瀏覽器客戶端（桌面應用、CLI）不會帶 Origin"""
+        """非瀏覽器客戶端（CLI 等）不會帶 Origin"""
         assert is_allowed_origin("", HOST_HEADER) is True
-
-    @pytest.mark.parametrize(
-        "origin",
-        ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"],
-    )
-    def test_desktop_webview_origin_allowed(self, origin):
-        """Tauri WebView 依平台使用不同的自訂 scheme"""
-        assert is_allowed_origin(origin, HOST_HEADER) is True
 
 
 class TestHostHeaderComparison:

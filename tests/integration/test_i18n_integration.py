@@ -38,24 +38,6 @@ class TestI18NWebIntegration:
                 text = await response.text()
                 assert "MCP Feedback" in text
 
-    def test_i18n_api_endpoints(self, web_ui_manager, i18n_manager):
-        """測試 I18N API 端點"""
-        import asyncio
-
-        # 啟動服務器
-        web_ui_manager.start_server()
-
-        async def test_api():
-            await asyncio.sleep(3)
-
-            # 測試語言切換 API（如果存在）
-            for lang in TestData.SUPPORTED_LANGUAGES:
-                # 這裡可以測試語言切換 API
-                # 例如 POST /api/set-language
-                pass
-
-        asyncio.run(test_api())
-
 
 class TestI18NMCPIntegration:
     """I18N 與 MCP 集成測試"""

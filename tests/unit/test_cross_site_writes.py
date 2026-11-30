@@ -169,20 +169,6 @@ class TestAllowsSameOriginJson:
         assert response.status_code == 200
         assert not settings_file.exists()
 
-    def test_desktop_webview_origin_allowed(self, env):
-        _, _, client, _, settings_file, _ = env
-
-        response = client.post(
-            "/api/log-level",
-            json={"logLevel": "ERROR"},
-            headers={"Origin": "tauri://localhost"},
-        )
-
-        assert response.status_code == 200
-        assert json.loads(settings_file.read_text(encoding="utf-8"))["logLevel"] == (
-            "ERROR"
-        )
-
     def test_missing_origin_allowed(self, env):
         """非瀏覽器客戶端不會帶 Origin，與 /ws 規則一致"""
         _, _, client, _, settings_file, _ = env

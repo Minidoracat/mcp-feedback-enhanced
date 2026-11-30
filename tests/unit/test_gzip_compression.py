@@ -93,6 +93,10 @@ class TestCompressionConfig:
         api_headers = config.get_cache_headers("/api/feedback")
         assert "no-cache" in api_headers["Cache-Control"]
 
+        # 啟用 API 快取時只給瀏覽器存：API 要 token，不能進共用快取（#270）
+        cached = CompressionConfig(api_cache_max_age=60).get_cache_headers("/api/x")
+        assert cached["Cache-Control"] == "private, max-age=60"
+
         # 其他路徑
         other_headers = config.get_cache_headers("/feedback")
         assert "no-cache" in other_headers["Cache-Control"]
@@ -218,8 +222,7 @@ class TestGzipIntegration:
         response = client.get("/test-large", headers={"Accept-Encoding": "identity"})
 
         assert response.status_code == 200
-        # 當明確要求不壓縮時，應該不會有 gzip 編碼
-        # 注意：某些情況下 FastAPI 仍可能壓縮，這是正常行為
+        assert "content-encoding" not in response.headers
 
 
 class TestWebSocketCompatibility:
@@ -233,11 +236,6 @@ class TestWebSocketCompatibility:
         # WebSocket 路徑應該被排除
         assert config.should_exclude_path("/ws") == True
         assert config.should_exclude_path("/api/ws") == True
-
-        # 確保 WebSocket 不會被壓縮配置影響
-        assert not config.should_compress(
-            "application/json", 1000
-        ) or config.should_exclude_path("/ws")
 
 
 @pytest.mark.asyncio
