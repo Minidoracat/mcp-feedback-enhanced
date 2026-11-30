@@ -62,15 +62,27 @@ def get_system_info() -> str
 
 ## 🌐 Web API
 
+### 存取控制
+
+每個 HTTP 請求與 `/ws` 依序檢查（中介層 `guard_requests`，`/ws` 在端點內自行檢查）：
+
+1. **Host header**：主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱（不比較埠），否則 HTTP 回 `400 Invalid Host header`，`/ws` 在 accept 前以代碼 `4000` 關閉。`/static/*` 也檢查。
+2. **token cookie**：除 `/static/*` 與帶正確 `?token=` 的 `GET /` 外，都要 cookie `mcp_feedback_token_<port>`（`<port>` 是瀏覽器看到的埠）。沒有或錯誤時 `/api/*` 回 `401` `{"error": "Invalid or missing token"}`，其他頁面回 401 說明頁，`/ws` 以代碼 `4001` 關閉。token 只從 `GET /` 的 query 接受，不接受 header。
+3. **Origin／Content-Type**：非 GET/HEAD/OPTIONS 的 `/api/*` 與 `/ws`，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（嚴格同源，否則 `403`／代碼 `4003`）；沒有 Origin 的請求與桌面 WebView 來源放行。非 GET/HEAD/OPTIONS 的 `/api/*` 另外必須是 `Content-Type: application/json`（否則 `415`）。
+
 ### HTTP 端點
 
 #### GET /
-回饋頁面主入口。有活躍會話時渲染回饋頁面（`feedback.html`），沒有時渲染等待頁面（`index.html`）。
+回饋頁面主入口。
 
-**回應**: `200 OK`（HTML）
+- 帶 `?token=<token>` 且 token 正確時，回 `303 See Other` 轉到 `/`，並設 cookie `mcp_feedback_token_<port>`（HttpOnly、SameSite=Lax、Path=/，關閉瀏覽器即失效），token 因此不留在網址列
+- 已有正確 cookie 時，有活躍會話渲染回饋頁面（`feedback.html`），沒有時渲染等待頁面（`index.html`）
+- 其他情況回 401 說明頁（三語），說明如何取得含 token 的網址
+
+**回應**: `200 OK`（HTML）、`303 See Other`、`401 Unauthorized`（HTML）
 
 #### GET /static/{path}
-靜態資源服務（CSS、JS、圖片等）。
+靜態資源服務（CSS、JS、圖片等）。不需要 token，但仍檢查 Host header。
 
 **參數**:
 - `path`: 靜態資源路徑
@@ -143,7 +155,7 @@ def get_system_info() -> str
 
 #### 其他端點
 
-非 GET/HEAD/OPTIONS 的 `/api/*` 請求必須帶 `Content-Type: application/json`（否則 `415`），瀏覽器帶來的 Origin 必須指向本服務（否則 `403`）。
+以下端點與上方 `/api/*` 端點都需要 token cookie。非 GET/HEAD/OPTIONS 的 `/api/*` 請求必須帶 `Content-Type: application/json`（否則 `415`），瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（否則 `403`）。
 
 | 方法 | 路徑 | 用途 |
 |------|------|------|
@@ -164,7 +176,7 @@ def get_system_info() -> str
 ws://127.0.0.1:{port}/ws
 ```
 
-連線時必須已有活躍會話，否則以代碼 `4004` 關閉；瀏覽器帶來的 Origin 不是本服務時以代碼 `4003` 關閉。一個會話只保留最新的一條連線。
+依序檢查：Host header 不允許時以代碼 `4000` 關閉；沒有正確的 token cookie 時以代碼 `4001` 關閉；瀏覽器帶來的 Origin 的 host:port 不等於 Host header 時以代碼 `4003` 關閉（以上都在 accept 前）；沒有活躍會話時以代碼 `4004` 關閉。一個會話只保留最新的一條連線。
 
 #### 訊息格式
 所有訊息都是 JSON 物件，以 `type` 區分種類，其他欄位與 `type` 放在同一層，沒有 `data` 包裝：
@@ -485,14 +497,18 @@ togglePause: function()
 
 ### HTTP 狀態碼
 - `200 OK`: 請求成功
-- `400 Bad Request`: `POST /api/log-level` 的等級無效
-- `403 Forbidden`: 非 GET/HEAD/OPTIONS 的 `/api/*` 請求 Origin 不受信任
+- `303 See Other`: `GET /?token=<token>` 的 token 正確，設好 cookie 後轉到 `/`
+- `400 Bad Request`: Host header 不允許（`Invalid Host header`），或 `POST /api/log-level` 的等級無效
+- `401 Unauthorized`: 沒有或錯誤的 token cookie（`/api/*` 回 JSON `{"error": "Invalid or missing token"}`，其他頁面回說明頁）
+- `403 Forbidden`: 非 GET/HEAD/OPTIONS 的 `/api/*` 請求 Origin 不等於 Host header
 - `404 Not Found`: 資源不存在，或 `/api/current-session`、`/api/add-user-message` 沒有活躍會話
 - `415 Unsupported Media Type`: 非 GET/HEAD/OPTIONS 的 `/api/*` 請求不是 `application/json`
 - `500 Internal Server Error`: 伺服器內部錯誤
 
 ### WebSocket 關閉碼與錯誤通知
-- `4003`: Origin 不受信任
+- `4000`: Host header 不允許
+- `4001`: 沒有或錯誤的 token cookie
+- `4003`: Origin 不等於 Host header
 - `4004`: 沒有活躍會話
 
 沒有 `error` 訊息類型或錯誤碼列舉；伺服器以 `notification` 訊息的 `code` 與 `severity` 告知前端。
@@ -545,7 +561,7 @@ class SessionStatus(Enum):
 - 記憶體使用監控
 
 ### 跨域設定
-沒有 CORS 中介層，伺服器不核准任何跨來源請求。非 GET/HEAD/OPTIONS 的 `/api/*` 與 `/ws` 會檢查 Origin，詳見 [部署指南的安全設定](./deployment-guide.md#安全設定)。
+沒有 CORS 中介層，伺服器不核准任何跨來源請求。所有請求先檢查 Host header 與 token cookie，非 GET/HEAD/OPTIONS 的 `/api/*` 與 `/ws` 另外檢查 Origin，詳見上方「存取控制」與 [部署指南的安全設定](./deployment-guide.md#安全設定)。
 
 ---
 

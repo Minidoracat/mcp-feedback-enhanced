@@ -254,6 +254,8 @@ class WebUIManager:
         self.sessions: dict[str, WebFeedbackSession] = {}  # 保留用於向後兼容
         self.server_thread: threading.Thread | None = None
         self.desktop_app_instance: Any = None
+        self.auth_token = secrets.token_urlsafe(32)  # 每次啟動一個，AI 每次呼叫沿用
+        self.allowed_hosts: frozenset[str]           # MCP_WEB_ALLOWED_HOSTS，小寫、逗號分隔
 
 _web_ui_manager: WebUIManager | None = None
 
@@ -289,7 +291,8 @@ async def launch_desktop_app(self, url: str) -> bool:
     """桌面模式啟動桌面殼"""
 
 def get_server_url(self) -> str:
-    """回傳 http://{host}:{port}"""
+    """回傳開給瀏覽器與桌面殼的網址 http://{host}:{port}/?token={auth_token}；
+    綁 0.0.0.0／:: 時 host 改用 127.0.0.1／[::1]。含 token，不是可以再接路徑的 base URL"""
 
 def cleanup_expired_sessions(self) -> int: ...
 def cleanup_sessions_by_memory_pressure(self, force: bool = False) -> int: ...
@@ -421,8 +424,11 @@ self._init_basic_components()
 
 **中介層與安全**：
 - 沒有 CORS 中介層，也沒有全域 exception handler
-- `setup_routes()` 註冊 `reject_cross_site_writes` 中介層：對 `/api/*` 的 GET/HEAD/OPTIONS 以外請求，`Origin` 不通過 `is_allowed_origin()` 回 403，`Content-Type` 不是 `application/json` 回 415
-- `/ws` 端點同樣先驗 `Origin`，不符以 code 4003 關閉
+- `setup_routes()` 註冊 `guard_requests` 中介層，每個 HTTP 請求依序檢查：
+  1. `is_allowed_host(host_header, bound_host, extra_hosts)`：Host 必須是 `localhost`、IP 位址、`MCP_WEB_HOST` 或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱，否則回 400 `Invalid Host header`（`/static/*` 也檢查）
+  2. token：`GET /?token=<auth_token>` 回 303 轉到 `/` 並設 cookie `mcp_feedback_token_<瀏覽器看到的埠>`；`/static/*` 以外的請求都要這個 cookie，否則 `/api/*` 回 401 JSON、其他頁面回 401 說明頁
+  3. `/api/*` 的 GET/HEAD/OPTIONS 以外請求：`Origin` 不通過 `is_allowed_origin(origin, host_header)`（Origin 的 host:port 必須等於 Host）回 403，`Content-Type` 不是 `application/json` 回 415
+- `/ws` 端點在 accept 前依序檢查 Host（不符以 code 4000 關閉）、token cookie（4001）、`Origin`（4003）
 
 **核心功能**：
 - **HTTP 路由處理**: 頁面與 JSON API 端點
@@ -516,7 +522,7 @@ async def index(request: Request):
 ```python
 @manager.app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket, lang: str = "zh-TW"):
-    # 先驗 Origin（不符以 4003 關閉）；沒有活躍會話以 4004 關閉
+    # 依序驗 Host（4000）、token cookie（4001）、Origin（4003）；沒有活躍會話以 4004 關閉
     await websocket.accept()
     session.websocket = websocket      # 只登記最新一條連線
     session.on_client_connected()

@@ -200,13 +200,14 @@ pip install uv
 |------|------|-----|------|
 | `MCP_DEBUG` | 除錯模式 | `true`/`false` | `false` |
 | `MCP_WEB_HOST` | Web UI 主機綁定 | IP 位址或主機名稱 | `127.0.0.1` |
+| `MCP_WEB_ALLOWED_HOSTS` | 請求的 Host header 額外允許的主機名稱；`localhost`、任何 IP 位址與 `MCP_WEB_HOST` 的值一律允許，其他名稱回 400 | 逗號分隔的主機名稱，不含連接埠、不分大小寫、不支援萬用字元 | 未設定 |
 | `MCP_WEB_PORT` | Web UI 連接埠（`0` 表示由系統分配可用連接埠，每次啟動可能不同） | `0`、`1024-65535` | `8765` |
 | `MCP_DESKTOP_MODE` | 桌面應用程式模式 | `true`/`false` | `false` |
 | `MCP_LANGUAGE` | 強制指定網頁介面語言（也用於回給 AI 的錯誤訊息） | `zh-TW`/`zh-CN`/`en` | 未設定 |
 
 **`MCP_WEB_HOST` 說明**：
 - `127.0.0.1`（預設）：僅本機存取，**建議維持此設定**
-- `0.0.0.0`：綁定所有網路介面。⚠️ **不建議**：Web UI 與 `/ws` 端點**沒有任何認證機制**，任何能連到該連接埠的人都能讀取會話內容（含專案路徑與 AI 摘要）並提交回饋。遠端開發請改用 SSH 連接埠轉送（見常見問題）。
+- `0.0.0.0`：綁定所有網路介面。⚠️ **不建議**：v2.9.0 起 Web UI 需要伺服器開啟的網址裡的 token，但 token 與整個會話都走明文 HTTP，能監看網路的人都截得到。遠端開發請改用 SSH 連接埠轉送（見常見問題）。
 
 **`MCP_LANGUAGE` 說明**：
 - 只接受 `zh-TW`（繁體中文）、`zh-CN`（簡體中文）、`en`（英文）這三個值，前後空白會忽略；其他值（例如 `ja`、`EN`、`zh_TW` 或空字串）一律忽略，視同未設定
@@ -303,13 +304,14 @@ make quick-check                                        # 快速檢查並自動�
 A: **建議使用 SSH 連接埠轉送**（安全，不暴露服務）：
 
 1. 使用預設設定（`MCP_WEB_HOST`: `127.0.0.1`）
-2. 設定 SSH 連接埠轉送：
+2. 設定 SSH 連接埠轉送（本機連接埠不必和遠端相同）：
    - **VS Code Remote SSH**: 按 `Ctrl+Shift+P` → "Forward a Port" → 輸入 `8765`
    - **Cursor SSH Remote**: 手動加入連接埠轉送規則（連接埠 8765）
-3. 在本機瀏覽器開啟：`http://localhost:8765`
+3. 等 AI 呼叫 `interactive_feedback`。瀏覽器沒有開啟時，MCP log 會印出含 token 的網址：`http://127.0.0.1:8765/?token=…`
+4. 複製整段網址，把 `127.0.0.1:8765` 換成你轉送後的本機位址（例如 `localhost:8765`；用 `ssh -L 9999:localhost:8765` 時是 `localhost:9999`），在本機瀏覽器開啟。網址一定要帶 token：只開 `http://localhost:8765` 會看到「這個網址需要 token」的說明頁。
 
-> ⚠️ 舊版 README 曾建議設定 `MCP_WEB_HOST=0.0.0.0` 直接對外開放。**已不再建議**：
-> Web UI 與 `/ws` 端點沒有認證機制，對外綁定等同於讓同網段任何人讀取你的會話內容並提交回饋。
+> ⚠️ 舊版 README 曾建議設定 `MCP_WEB_HOST=0.0.0.0` 直接對外開放。**仍然不建議**：
+> token 與會話內容都走明文 HTTP，網路路徑上的人截到 token 後就能讀取你的會話並提交回饋。
 
 詳細解決方案請參考：[SSH Remote 環境使用指南](docs/zh-TW/ssh-remote/browser-launch-issues.md)
 

@@ -41,6 +41,87 @@ If you are on 2.6.0 or earlier, upgrade:
 uvx mcp-feedback-enhanced@latest
 ```
 
+## Issues fixed in v2.9.0
+
+### DNS rebinding against the Web UI
+
+Reported privately as `GHSA-r627-jm6x-pj5r`. Thanks to the reporter for the
+detailed write-up.
+
+**Affected:** all versions up to and including 2.8.6
+**Fixed in:** 2.9.0
+**Impact:** with the default settings, a malicious web page could read session
+content (AI summary, project path, feedback history, settings); when bound to
+`0.0.0.0` or `::` it could also overwrite settings and take over `/ws` to submit
+feedback in your place, which amounts to prompt injection into the AI agent
+
+The server accepted any `Host` header and had no authentication. With DNS
+rebinding, the attacker's domain first resolves to the attacker's server, which
+serves the page, and is then re-pointed to `127.0.0.1`. The browser still treats
+requests to that domain as same-origin, so the page can read the `/api/*`
+responses and open `/ws`. The v2.8.2 Origin check could not stop this: read
+requests were never Origin-checked, and after rebinding the `Origin` equals the
+`Host` header — which is exactly what v2.8.2 accepted on a wildcard bind.
+
+**Resolution — three layers, checked in this order:**
+
+1. **Host header.** Every HTTP request (including `/static/*`) and `/ws` must
+   carry a host name that is `localhost`, an IP address (for example `127.0.0.1`,
+   `[::1]`, `192.168.1.50`), the value of `MCP_WEB_HOST`, or a name listed in the
+   new `MCP_WEB_ALLOWED_HOSTS` (comma-separated, no port, case-insensitive, no
+   wildcards). Anything else gets **400** `Invalid Host header`; `/ws` is closed
+   with code **4000** before `accept()`. The port is not compared. A rebound
+   request always carries the attacker's domain name in `Host`; an IP address
+   cannot be the result of rebinding.
+2. **Per-session token.** Each time the Web server starts (one MCP server
+   process), it generates a token with `secrets.token_urlsafe(32)`; every AI call
+   in that process reuses it. The URL the server opens — in the browser, or in the
+   desktop shell via `MCP_WEB_URL` — is `http://127.0.0.1:<port>/?token=<token>`.
+   `GET /?token=<token>` answers with a 303 redirect to `/` and sets the cookie
+   `mcp_feedback_token_<port>` (the port the browser sees; HttpOnly,
+   SameSite=Lax, Path=/, cleared when the browser closes), so the token does not
+   stay in the address bar. Every later request — pages, `/api/*` and `/ws` —
+   needs that cookie; only `/static/*` does not. Without it, `/api/*` returns
+   **401** `{"error": "Invalid or missing token"}`, other pages return a 401 help
+   page, and `/ws` is closed with code **4001**. The token is accepted only in the
+   query string of `GET /`, never in a header. There is no fixed token and no
+   setting to turn the token off.
+3. **Origin and Content-Type.** State-changing `/api/*` requests
+   (non-GET/HEAD/OPTIONS) and `/ws` additionally need an `Origin` whose host and
+   port equal the `Host` header (strict same-origin). This replaces the v2.8.2
+   rules ("loopback names on the server's port" and "`Origin` equals `Host` on a
+   wildcard bind"). Requests without an `Origin` header and desktop WebView
+   origins are still allowed. A mismatch gets **403** (`/ws`: code **4003**), and
+   a `Content-Type` other than `application/json` still gets **415**.
+
+When bound to `0.0.0.0` or `::`, the URL that is opened now uses `127.0.0.1` or
+`[::1]`. Previously it was `http://0.0.0.0:8765`, which browsers on Windows cannot
+open, or the invalid `http://:::8765`.
+
+**Behaviour changes:**
+
+- Bookmarks and a hand-typed `http://localhost:8765` now show the 401 help page.
+  Ask the AI to call `interactive_feedback` again and the right URL opens on its own.
+- After the MCP server restarts, old tabs cannot reconnect; the next AI call opens
+  a new URL.
+- The browser must accept cookies for the Web UI.
+- If the browser cannot be opened, the MCP log (stderr) always prints
+  `無法自動開啟瀏覽器，請手動開啟：<URL>` ("cannot open the browser automatically,
+  please open: <URL>"); with `MCP_DEBUG=true` the debug log prints the URL as well.
+  For remote work, copy the URL with `?token=` and replace the host and port with
+  your forwarded address.
+- Forwarding to a different local port (for example
+  `ssh -L 9999:localhost:8765`) now works end to end. In v2.6.1 to v2.8.6 the page
+  opened but the Origin check blocked `/ws` and writes, so feedback could not be
+  submitted.
+- Monitoring with `curl`: a 401 response means the service is running.
+
+`tests/unit/test_host_and_token.py` replays the reported read, write and `/ws`
+requests and covers the token-to-cookie exchange and an SSH forward to a
+different port end to end; `tests/unit/test_websocket_origin.py` and
+`tests/unit/test_cross_site_writes.py` cover the strict same-origin rule; an
+integration test checks the rejection against a real server.
+
 ## Issues fixed in v2.8.2
 
 ### Cross-site writes to HTTP `/api/*` endpoints and stored XSS in session details
@@ -80,7 +161,8 @@ but the write still happens. Two further problems made this worse:
    (non-browser clients) and desktop WebView origins are still allowed, as for `/ws`.
 2. On a wildcard bind, the `Origin` host and port must now equal the request's
    `Host` header instead of matching on port alone. Loopback origins on the
-   server's port are still allowed.
+   server's port are still allowed. (Superseded in v2.9.0: on every bind,
+   `Origin` must now equal `Host`, and `Host` itself is checked — see above.)
 3. All session-history fields in the details dialog are escaped, and the shared
    `escapeHtml` now escapes `"` and `'`. Stored prompt and custom-sound IDs,
    which also come from the settings file, are escaped in the same way.
@@ -144,7 +226,8 @@ loopback binding did not help, since the browser itself is local.
    the server's own port, the bound host itself, and desktop WebView schemes are
    allowed. Requests without an `Origin` header (non-browser clients such as the
    desktop app) are still permitted, since a cross-origin page cannot suppress
-   the header.
+   the header. (Since v2.9.0, `/ws` also needs the session token, and `Origin`
+   must equal `Host` — see above.)
 
 Cross-origin connection attempts are rejected with HTTP 403 before the handshake
 completes. `tests/unit/test_websocket_origin.py` guards this, using the exact
@@ -152,20 +235,22 @@ origins from the reported proofs of concept.
 
 ## Remaining security considerations
 
-These are **known and unfixed** properties of the current architecture. Treat this
+These are **known and accepted** properties of the current design. Treat this
 tool as local, single-user development tooling:
 
-- **No authentication on the Web UI or WebSocket.** Any *local process* that can
-  reach the port can read session content (project path, AI summary, feedback
-  history) and submit feedback on your behalf. Origin validation stops malicious
-  *web pages*, but it cannot stop a local process — an `Origin` header is only
-  enforced by browsers.
-- **HTTP `/api/*` endpoints are unauthenticated.** Since v2.8.2, cross-origin pages
-  can no longer *write* through them (state-changing requests need a trusted
-  `Origin` and `Content-Type: application/json`), and they cannot read the
-  responses (the same-origin policy applies to `fetch`). A local process can do both.
-- **`MCP_WEB_HOST=0.0.0.0` is unsafe.** It exposes the above to anyone who can
-  reach the port. Use SSH port forwarding instead.
+- **Local programs running as you are out of scope.** The token stops malicious
+  *web pages*, which never learn it. Any program running under your own account
+  can read it (from the MCP log, or from the desktop shell's environment) and then
+  read session content and submit feedback on your behalf.
+- **The token appears on the browser's command line.** When the server opens the
+  browser, the URL with the token is passed as an argument; on some systems, other
+  accounts on the same machine can see it with `ps`.
+- **The cookie is not port-specific.** Browsers send cookies to every port of the
+  same host name, so the token cookie also reaches other local services on that
+  name. It is HttpOnly, so JavaScript on their pages cannot read it.
+- **`MCP_WEB_HOST=0.0.0.0` sends the token over plain HTTP.** Anyone who can watch
+  the traffic can capture it. Still not recommended; use SSH port forwarding
+  instead.
 
 Keep the default `127.0.0.1` binding and use SSH port forwarding for remote work.
 
@@ -184,4 +269,4 @@ Include where possible:
 
 Security reports are prioritised. For anything that cannot be fixed within the current
 architecture, it will be documented here rather than silently left open — the
-"no authentication on the Web UI" item above is an example of that.
+"local programs running as you" item above is an example of that.

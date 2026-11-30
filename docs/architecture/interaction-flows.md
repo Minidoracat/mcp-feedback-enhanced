@@ -37,10 +37,12 @@ sequenceDiagram
     WM->>+FastAPI: 啟動 Web 伺服器（尚未啟動時）
     FastAPI-->>-WM: 伺服器就緒
 
-    WM->>Browser: smart_open_browser(url)
+    WM->>Browser: smart_open_browser(get_server_url())
     Note over Browser: 智慧開啟瀏覽器<br/>偵測活躍分頁
 
-    Browser->>+FastAPI: GET /
+    Browser->>+FastAPI: GET /?token=…
+    FastAPI-->>-Browser: 303 → /，設定 token cookie
+    Browser->>+FastAPI: GET /（帶 cookie）
     FastAPI->>FastAPI: TemplateResponse("feedback.html")
     FastAPI-->>-Browser: HTML 頁面
 
@@ -177,7 +179,9 @@ sequenceDiagram
     participant I18N as 國際化
 
     Note over Browser,I18N: 頁面載入流程
-    Browser->>+FastAPI: GET /
+    Browser->>+FastAPI: GET /?token=…
+    FastAPI-->>-Browser: 303 → /，設定 token cookie
+    Browser->>+FastAPI: GET /（帶 cookie）
     FastAPI->>+Template: TemplateResponse("feedback.html")
     Template-->>-FastAPI: 完整頁面
     FastAPI-->>-Browser: HTML + CSS + JS
@@ -187,7 +191,7 @@ sequenceDiagram
     Note over Browser,Session: WebSocket 連線建立
     Browser->>Browser: 載入 JavaScript 模組
     Browser->>+WS: 建立 WebSocket 連線 (/ws)
-    WS->>WS: 檢查 Origin 與活躍會話
+    WS->>WS: 檢查 Host、token cookie、Origin 與活躍會話
     WS->>Session: session.websocket = websocket
     WS-->>-Browser: connection_established
 
@@ -216,7 +220,7 @@ sequenceDiagram
 
 #### 3.2 WebSocket 連線處理
 `/ws`（`websocket_endpoint()`）的處理順序：
-1. Origin 不受信任時以代碼 4003 關閉；沒有活躍會話時以代碼 4004 關閉
+1. Host header 不允許時以代碼 4000 關閉；沒有正確的 token cookie 時以代碼 4001 關閉；Origin 的 host:port 不等於 Host header 時以代碼 4003 關閉；沒有活躍會話時以代碼 4004 關閉
 2. 接受連線，`session.websocket = websocket`（取代舊連線），呼叫 `session.on_client_connected()`
 3. 送出 `connection_established`；有 `_pending_session_update` 時接著送 `session_updated` 並清除標記，否則送 `status_update`
 4. 迴圈讀取文字訊息並交給 `handle_websocket_message()`；會話已切換或連線不符時結束迴圈
@@ -608,8 +612,9 @@ stateDiagram-v2
 - **命令執行**: 已於 v2.6.1 移除，不再提供
 
 ### 網路安全
-- **WebSocket 驗證**: 連線來源驗證
-- **跨來源控制**: 沒有 CORS 中介層；非 GET/HEAD/OPTIONS 的 `/api/*` 檢查 Origin 並要求 `application/json`
+- **存取控制**: 所有請求先檢查 Host header（擋 DNS rebinding），再檢查每次啟動產生的 token（以 cookie 保存）
+- **WebSocket 驗證**: 連線前檢查 Host、token cookie 與 Origin
+- **跨來源控制**: 沒有 CORS 中介層；非 GET/HEAD/OPTIONS 的 `/api/*` 要求 Origin 與 Host 同源並要求 `application/json`
 - **逾時保護**: 防止長時間佔用資源
 - **錯誤訊息過濾**: 避免敏感資訊洩露
 

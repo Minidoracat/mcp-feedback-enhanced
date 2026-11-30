@@ -2,6 +2,39 @@
 
 本文件记录了 **MCP Feedback Enhanced** 的所有版本更新内容。
 
+## [v2.9.0] - 未发布 - 以 Host 检查与每次启动的 token 挡下 DNS rebinding
+
+### 🌟 版本亮点
+- 网页不能再用 DNS rebinding 读取你的会话或代替你提交反馈：服务器会检查 Host header，Web UI 也需要每次启动时生成的 token。
+- 服务器自动打开的网址带有 token（`http://127.0.0.1:<port>/?token=…`）；第一次打开后换成 cookie，地址栏不再保留 token。
+- 通过 SSH 转发到不同本地端口时，现在可以正常提交反馈。
+
+### 🔒 安全修复
+- **修复 Web UI 的 DNS rebinding**：私下报告的 `GHSA-r627-jm6x-pj5r`。服务器接受任何 Host header，也没有认证。域名被改指向 `127.0.0.1` 的网页，在浏览器看来与 Web UI 同源，因此默认设置下就能读取会话内容（AI 摘要、项目路径、反馈记录、设置）；绑定 `0.0.0.0` 或 `::` 时还能写入设置、劫持 `/ws` 代替用户提交反馈，等于对 AI agent 做 prompt injection。v2.8.2 的 Origin 检查挡不住：读取请求从来不检查 Origin，而 rebinding 后 Origin 本来就等于 Host。影响 2.8.6 及更早的所有版本。
+  - **Host 检查**：每个 HTTP 请求（含 `/static/*`）与 `/ws` 的主机名必须是 `localhost`、任何 IP 地址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列出的名称；不符时 HTTP 返回 **400** `Invalid Host header`，`/ws` 在 `accept()` 前以代码 4000 关闭。不比较端口。rebinding 的请求带的一定是攻击者的域名，不可能是 IP 地址。
+  - **每次启动的 token**：Web 服务器每次启动以 `secrets.token_urlsafe(32)` 生成一个 token，同一个 MCP server 进程里的每次 AI 调用都沿用它。`GET /?token=<token>` 以 303 跳转到 `/`，并设置 cookie `mcp_feedback_token_<port>`（HttpOnly、SameSite=Lax，关闭浏览器即失效）。页面、`/api/*`、`/ws` 都需要这个 cookie，`/static/*` 不需要。没有 cookie 时 `/api/*` 返回 **401** `{"error": "Invalid or missing token"}`，其他页面返回三语的 401 说明页，`/ws` 以代码 4001 关闭。token 只在 `GET /` 的网址参数中被接受，不接受 header。
+  - **严格同源**：会改变状态的 `/api/*` 请求与 `/ws`，Origin 的 host:port 必须等于 Host header，取代 v2.8.2 的规则（loopback 名称加服务器端口；只有绑定通配地址时才比较 Host）。没有 Origin 的请求与桌面 WebView 来源照旧放行；403（`/ws` 为代码 4003）与 415 不变。
+  - 仍然存在的已知限制（以同一个用户身份运行的本地程序读得到 token、token 会出现在浏览器的命令行、cookie 不区分端口、绑定 `0.0.0.0` 时 token 走明文 HTTP）列在 [SECURITY.md](https://github.com/Minidoracat/mcp-feedback-enhanced/blob/main/SECURITY.md)。
+  - 感谢报告者提供详尽的分析。
+
+### 🐛 问题修复
+- **转发到不同本地端口时提交不了反馈**：用 `ssh -L 9999:localhost:8765` 这类转发时，v2.6.1～v2.8.6 页面打得开，但 `/ws` 与写入被 Origin 检查挡掉。现在从头到尾都能正常使用。
+- **绑定 `0.0.0.0` 或 `::` 时打开错误网址**：服务器原本打开 `http://0.0.0.0:8765`（Windows 的浏览器连不上），或无效的 `http://:::8765`。现在改为打开 `127.0.0.1` 或 `[::1]`。
+
+### 📋 使用说明
+- **书签与手动输入的 `http://localhost:8765`** 现在会看到 401 说明页：让 AI 再调用一次 `interactive_feedback`，就会自动打开正确的网址。浏览器必须允许 cookie。
+- **MCP 服务器重启后**，旧标签页连不回去；AI 下次调用时会打开新网址。
+- **网址在哪里看**：浏览器打不开时，MCP log（stderr）总会打印「無法自動開啟瀏覽器，請手動開啟：<网址>」；`MCP_DEBUG=true` 时调试日志也会打印网址。远程使用时，复制含 `?token=` 的网址，把主机与端口换成你转发后的地址。
+- **用 `curl` 监控服务**：返回 401 代表服务在运行。
+- **新环境变量 `MCP_WEB_ALLOWED_HOSTS`**：Host header 额外允许的主机名（逗号分隔、不含端口、不区分大小写、不支持通配符），用于通过 `localhost`、IP 地址、`MCP_WEB_HOST` 以外的主机名打开 Web UI。
+
+### ✅ 测试
+- `test_host_and_token.py` —— 以 rebinding 的 Host 重放报告中的读取、写入与 `/ws` 请求，确认返回 400／4000；覆盖 token 换 cookie、没有 cookie 时的 401／4001，以及 SSH 转发到不同端口的端到端流程。
+- `test_websocket_origin.py`、`test_cross_site_writes.py` —— 改为严格同源规则。
+- 集成测试新增一条对真实服务器的负向测试。
+
+---
+
 ## [v2.8.6] - 2026-11-30 - 图片大小上限修正
 
 ### 🌟 版本亮点

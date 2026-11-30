@@ -154,7 +154,7 @@ graph TB
 - 預設以瀏覽器開啟，支援具備現代瀏覽器的環境；SSH Remote 需自行設定埠轉發，WSL 改用 Windows 瀏覽器開啟
 
 **Tauri 桌面模式**（`MCP_DESKTOP_MODE=true`）：
-- `desktop_app/desktop_app.py` 依平台從 `desktop_release/` 找出打包好的 Tauri 執行檔（Windows `.exe`、macOS arm64／intel、Linux），以環境變數 `MCP_WEB_URL` 傳入 Web 服務網址後啟動
+- `desktop_app/desktop_app.py` 依平台從 `desktop_release/` 找出打包好的 Tauri 執行檔（Windows `.exe`、macOS arm64／intel、Linux），以環境變數 `MCP_WEB_URL` 傳入含 token 的 Web 服務網址（`get_server_url()`）後啟動
 - 桌面殼（`src-tauri/`）讀取 `MCP_WEB_URL` 並讓主視窗載入該網址
 - 桌面殼啟動失敗時，本行程改用瀏覽器開啟並在 stderr 印出網址；重啟 MCP 伺服器才會再試桌面
 
@@ -512,8 +512,8 @@ graph LR
 - 圖片上傳：前端只收 `image/*` 類型、最多 10 張，大小上限可在設定中選擇；後端解碼 Base64 後依實際大小略過超過 `image_size_limit` 的圖片，單張最多 12MB
 
 **網路安全**：
-- 預設只綁定 `127.0.0.1`；沒有認證機制
-- `/ws` 與非 GET/HEAD/OPTIONS 的 `/api/*` 請求檢查 Origin；`/api/*` 的寫入請求另外要求 `Content-Type: application/json`
+- 預設只綁定 `127.0.0.1`；每個請求先檢查 Host header（擋 DNS rebinding），再檢查每次啟動產生的 token：伺服器開啟的網址帶 `?token=`，開啟後換成 HttpOnly cookie，`/static/*` 以外的請求都要這個 cookie
+- `/ws` 與非 GET/HEAD/OPTIONS 的 `/api/*` 請求要求 Origin 與 Host header 同源；`/api/*` 的寫入請求另外要求 `Content-Type: application/json`
 - 沒有 CORS 中介層，也沒有加上額外的安全標頭
 
 **資源保護**：

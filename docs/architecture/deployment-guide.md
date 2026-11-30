@@ -118,7 +118,8 @@ SSH、Codespaces、Remote Containers、Docker、Windows 遠端桌面、沒有 `D
 # 由 IDE 依 MCP 設定啟動，或手動執行
 uvx mcp-feedback-enhanced@latest
 
-# 預設網址: http://127.0.0.1:8765
+# 自動開啟的網址: http://127.0.0.1:8765/?token=<每次啟動產生的 token>
+# 開啟後 token 換成 cookie 並轉回 /；只開 http://127.0.0.1:8765 會看到 401 說明頁
 # 可用 MCP_WEB_HOST、MCP_WEB_PORT 調整；埠被佔用時會改用附近的可用埠
 ```
 
@@ -127,7 +128,7 @@ uvx mcp-feedback-enhanced@latest
 **特點**:
 - 在遠端伺服器執行 MCP 伺服器與 Web 服務
 - 不會自動建立 SSH 隧道，需自行設定埠轉發，再用本機瀏覽器開啟
-- 遠端無法開啟瀏覽器時，伺服器會在 stderr 印出網址，供手動開啟
+- 遠端無法開啟瀏覽器時，伺服器會在 stderr 印出含 token 的網址，供手動開啟
 
 **設定步驟**:
 
@@ -147,12 +148,14 @@ pip install mcp-feedback-enhanced
 }
 ```
 
-`MCP_WEB_HOST` 請維持預設的 `127.0.0.1`。Web UI 與 `/ws` 端點沒有認證機制，設成 `0.0.0.0` 等於讓能連到該埠的任何人讀取會話內容並提交回饋。
+`MCP_WEB_HOST` 請維持預設的 `127.0.0.1`。設成 `0.0.0.0` 時 token 與會話內容都走明文 HTTP，能監看網路的人截到 token 後就能讀取會話內容並提交回饋。
 
-3. **建立 SSH 埠轉發**:
+3. **建立 SSH 埠轉發**（本機埠可以和遠端不同）:
 ```bash
 ssh -L 8765:127.0.0.1:8765 user@remote-server
 ```
+
+4. **開啟網址**：從 MCP log 複製含 `?token=` 的網址，把主機與埠換成轉發後的本機位址（例如 `http://localhost:8765/?token=…`）。
 
 ### 3. WSL 環境部署
 
@@ -190,6 +193,7 @@ mcp-feedback-enhanced [server | test (--web | --desktop) | version]
 |------|------|--------|
 | `MCP_DEBUG` | `true`/`1`/`yes`/`on` 時把除錯日誌寫到 stderr | 關閉 |
 | `MCP_WEB_HOST` | Web 服務綁定的主機 | `127.0.0.1` |
+| `MCP_WEB_ALLOWED_HOSTS` | Host header 額外允許的主機名稱，逗號分隔、不含埠、不分大小寫、不支援萬用字元；`localhost`、IP 位址與 `MCP_WEB_HOST` 一律允許 | 未設定 |
 | `MCP_WEB_PORT` | Web 服務埠，`1024`-`65535`；`0` 表示由系統分配 | `8765` |
 | `MCP_DESKTOP_MODE` | `true` 時改用桌面應用程式 | 關閉 |
 | `MCP_LANGUAGE` | 強制指定網頁介面語言與回給 AI 的錯誤訊息語言；只接受 `zh-TW`、`zh-CN`、`en`，其他值視同未設定。設定後介面的語言切換只在目前頁面有效，不寫進 `ui_settings.json` | 未設定 |
@@ -277,11 +281,14 @@ if (typeof ResizeObserver === 'undefined') {
 ### 服務監控
 
 #### 服務狀態檢查
-沒有 `/health` 端點。Web 服務啟動後（AI 第一次呼叫 `interactive_feedback` 之後），可用 `GET /api/session-status` 確認服務與目前會話：
+沒有 `/health` 端點，除了 `/static/*` 以外的請求都需要瀏覽器的 token cookie。Web 服務啟動後（AI 第一次呼叫 `interactive_feedback` 之後），不帶 cookie 的 `curl` 會收到 401，回 401 就代表服務在跑：
 
 ```bash
-curl http://127.0.0.1:8765/api/session-status
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8765/api/session-status
+# 401：服務在跑；連線失敗：服務沒有啟動
 ```
+
+在已開啟 Web UI 的瀏覽器中（已帶 cookie），`GET /api/session-status` 回傳目前會話：
 
 ```json
 {
@@ -354,7 +361,7 @@ MCP_WEB_PORT=8766 uvx mcp-feedback-enhanced@latest
 5. **瀏覽器無法開啟**
 ```bash
 # 無法自動開啟時，伺服器會在 stderr 印出「無法自動開啟瀏覽器，請手動開啟：<網址>」
-# 依該網址手動開啟即可（預設 http://127.0.0.1:8765）
+# 依該網址手動開啟即可（例如 http://127.0.0.1:8765/?token=…，網址要包含 token）
 ```
 
 6. **SSH 埠轉發失敗**
@@ -362,7 +369,7 @@ MCP_WEB_PORT=8766 uvx mcp-feedback-enhanced@latest
 # 手動建立埠轉發
 ssh -L 8765:127.0.0.1:8765 user@remote-server
 
-# 本機 8765 已被佔用時，改用其他本機埠
+# 本機 8765 已被佔用時，改用其他本機埠；開啟網址時把埠換成 8766
 ssh -L 8766:127.0.0.1:8765 user@remote-server
 ```
 
@@ -375,11 +382,12 @@ MCP_DEBUG=true uvx mcp-feedback-enhanced@latest test --web
 ### 安全設定
 
 #### 存取控制
-程式沒有 CORS 設定，也沒有認證機制。目前的防護只擋跨站的瀏覽器請求：
-- `/ws` 與 `/api/*` 的非 GET/HEAD/OPTIONS 請求會檢查 Origin：瀏覽器帶來的 Origin 必須指向本服務（或是桌面應用程式的來源），否則 `/ws` 以代碼 4003 關閉、`/api/*` 回 403；沒有帶 Origin 的非瀏覽器用戶端直接放行
-- `/api/*` 的非 GET/HEAD/OPTIONS 請求還要求 `Content-Type: application/json`，不符回 415
+程式沒有 CORS 設定。每個請求依序經過三層檢查：
+- **Host header**：主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱（不比較埠），否則 HTTP 回 400、`/ws` 以代碼 4000 關閉，用來擋 DNS rebinding
+- **token**：每次啟動產生一個 token，只放在伺服器自動開啟的網址裡；`GET /?token=<token>` 換成 HttpOnly cookie 後轉回 `/`。`/static/*` 以外的請求都要這個 cookie，否則 `/api/*` 回 401、其他頁面回 401 說明頁、`/ws` 以代碼 4001 關閉
+- **Origin 與 Content-Type**：`/ws` 與 `/api/*` 的非 GET/HEAD/OPTIONS 請求，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（或是桌面應用程式的來源），否則 `/ws` 以代碼 4003 關閉、`/api/*` 回 403；沒有帶 Origin 的請求直接放行。`/api/*` 的非 GET/HEAD/OPTIONS 請求還要求 `Content-Type: application/json`，不符回 415
 
-因此 `MCP_WEB_HOST` 請維持預設的 `127.0.0.1`。
+token 擋的是惡意網頁，擋不了以同一個使用者身分執行的本機程式（它們讀得到 MCP log 與桌面殼的環境變數）。綁 `0.0.0.0` 時 token 走明文 HTTP，因此 `MCP_WEB_HOST` 請維持預設的 `127.0.0.1`。其他已知限制見 [SECURITY.md](../../SECURITY.md)。
 
 #### 防火牆設定
 預設只綁定 `127.0.0.1`，不需要也不應該在防火牆開放 Web 服務埠；遠端使用請改用 SSH 埠轉發。

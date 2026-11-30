@@ -17,7 +17,14 @@ SSH Remote 環境的限制：
 
 ## 解決方案
 
-### 步驟一：設定連接埠（選用）
+### 步驟一：設定主機與連接埠
+
+請維持 `MCP_WEB_HOST` 的預設值 `127.0.0.1`，透過 **SSH 連接埠轉送**從本機存取 Web UI。
+
+> ⚠️ **不要**設定 `MCP_WEB_HOST=0.0.0.0`。v2.9.0 起 Web UI 需要每次啟動時產生的 token，
+> 但綁 `0.0.0.0` 時 token 與會話內容都走明文 HTTP，能監看網路的人截到 token 後，
+> 就能讀取你的會話並提交回饋。SSH 連接埠轉送能達到同樣效果，又不會暴露服務。
+> 詳見 [SECURITY.md](../../../SECURITY.md)。
 
 MCP Feedback Enhanced 預設使用連接埠 **8765**，您也可以自訂連接埠：
 
@@ -31,7 +38,7 @@ MCP Feedback Enhanced 預設使用連接埠 **8765**，您也可以自訂連接�
 
 ### 步驟三：查看連接埠並連線
 
-如果瀏覽器沒有自動啟動，您需要手動連線到 Web UI：
+如果瀏覽器沒有自動啟動，您需要手動連線到 Web UI。此時 MCP Log 一律會印出「無法自動開啟瀏覽器，請手動開啟：<網址>」，網址含有 token，例如 `http://127.0.0.1:8765/?token=…`。
 
 #### 方法一：查看連接埠轉送
 查看您的 SSH Remote 環境的連接埠轉送設定，找到對應的本機連接埠：
@@ -39,15 +46,17 @@ MCP Feedback Enhanced 預設使用連接埠 **8765**，您也可以自訂連接�
 ![連線到 URL](../images/ssh-remote-connect-url.png)
 
 #### 方法二：使用 Debug 模式查看
-在 IDE 中開啟 Debug 模式，選擇「輸出」→「MCP Log」，可以看到 Web UI 的 URL：
+在 IDE 中開啟 Debug 模式，選擇「輸出」→「MCP Log」，可以看到 Web UI 的網址（含 `?token=` 部分）：
 
 ![Debug 模式查看連接埠](../images/ssh-remote-debug-port.png)
 
 ### 步驟四：在本機瀏覽器開啟
 
-1. 複製 URL（通常是 `http://localhost:8765` 或其他連接埠）
-2. 在本機瀏覽器中貼上並開啟
-3. 開始使用 Web UI 進行回饋
+1. 從 MCP Log 複製完整網址，包含 `?token=…`（例如 `http://127.0.0.1:8765/?token=…`）
+2. 把 `127.0.0.1:8765` 換成連接埠轉送的本機位址，通常是 `localhost:8765`；
+   本機連接埠不必和遠端相同（用 `ssh -L 9999:localhost:8765` 時改成 `localhost:9999`）
+3. 在本機瀏覽器中貼上並開啟。之後 token 改存在 cookie，網址列不再顯示
+4. 開始使用 Web UI 進行回饋
 
 ## 連接埠轉送設定
 
@@ -55,12 +64,12 @@ MCP Feedback Enhanced 預設使用連接埠 **8765**，您也可以自訂連接�
 1. 在 VS Code 中按 `Ctrl+Shift+P`
 2. 輸入 "Forward a Port"
 3. 輸入連接埠號碼（預設 8765）
-4. 在本機瀏覽器中前往 `http://localhost:8765`
+4. 在本機瀏覽器開啟 MCP Log 裡的網址，把 `127.0.0.1:8765` 換成轉送後的本機位址（例如 `http://localhost:8765/?token=…`）
 
 ### Cursor SSH Remote
 1. 查看 Cursor 的連接埠轉送設定
 2. 手動加入連接埠轉送規則（連接埠 8765）
-3. 在本機瀏覽器中開啟轉送後的連接埠
+3. 在本機瀏覽器開啟 MCP Log 裡的網址，把 `127.0.0.1:8765` 換成轉送後的本機位址
 
 ## 重要提醒
 
@@ -71,7 +80,7 @@ MCP Feedback Enhanced 預設使用連接埠 **8765**，您也可以自訂連接�
 1. 等待 AI 模型呼叫 MCP 工具
 2. 系統自動啟動 Web UI
 3. 查看連接埠轉送或 Debug 日誌
-4. 在本機瀏覽器中開啟對應 URL
+4. 在本機瀏覽器中開啟 MCP Log 裡含 token 的網址，主機與連接埠換成轉送後的本機位址
 
 ## 常見問題
 
@@ -86,6 +95,12 @@ A: 在 MCP 設定中修改連接埠號碼，或者等待系統自動選擇其他
 
 ### Q: 找不到連接埠轉送設定怎麼辦？
 A: 查看您的 SSH Remote 工具文件，或使用 Debug 模式查看 MCP Log 中的 URL。
+
+### Q: 看到「這個網址需要 token」的頁面怎麼辦？
+A: v2.9.0 起 Web UI 只接受伺服器開啟的網址，網址帶有 MCP 伺服器每次啟動時產生的 token。書籤、手動輸入的 `http://localhost:8765`，以及 MCP 伺服器重啟前就開著的分頁，都會看到這個頁面。**解決方法**：
+- 請 AI 再呼叫一次 `interactive_feedback`，在本機使用時會自動開啟正確的網址
+- 遠端使用時，從 MCP Log 複製含 `?token=` 的網址，把主機與連接埠換成轉送後的位址
+- 確認瀏覽器允許 cookie：第一次開啟後，token 會存在 cookie 裡
 
 ### Q: 為什麼沒有接收到 MCP 新的回饋？
 A: 可能是 WebSocket 連線有問題。**解決方法**：直接重新整理瀏覽器頁面，這會重新建立 WebSocket 連線。

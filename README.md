@@ -203,13 +203,14 @@ follow mcp-feedback-enhanced instructions
 |----------|---------|--------|---------|
 | `MCP_DEBUG` | Debug mode | `true`/`false` | `false` |
 | `MCP_WEB_HOST` | Web UI host binding | IP address or hostname | `127.0.0.1` |
+| `MCP_WEB_ALLOWED_HOSTS` | Extra host names accepted in the request's `Host` header; `localhost`, any IP address and the value of `MCP_WEB_HOST` are always accepted, anything else gets 400 | Comma-separated host names, no port, case-insensitive, no wildcards | Not set |
 | `MCP_WEB_PORT` | Web UI port (`0` lets the OS pick a free port, which can change on every start) | `0`, `1024-65535` | `8765` |
 | `MCP_DESKTOP_MODE` | Desktop application mode | `true`/`false` | `false` |
 | `MCP_LANGUAGE` | Force the Web UI language (also used for error messages returned to the AI) | `zh-TW`/`zh-CN`/`en` | Not set |
 
 **`MCP_WEB_HOST` Explanation**:
 - `127.0.0.1` (default): Local access only — **keep this setting**
-- `0.0.0.0`: Binds all interfaces. ⚠️ **Not recommended**: the Web UI and `/ws` endpoint have **no authentication**, so anyone who can reach the port can read session content (including project paths and AI summaries) and submit feedback. Use SSH port forwarding instead (see Common Issues).
+- `0.0.0.0`: Binds all interfaces. ⚠️ **Not recommended**: since v2.9.0 the Web UI needs the token in the URL the server opens, but the token and the whole session travel over plain HTTP, so anyone who can watch the network can capture them. Use SSH port forwarding instead (see Common Issues).
 
 **`MCP_LANGUAGE` Explanation**:
 - Accepted values are exactly `zh-TW` (Traditional Chinese), `zh-CN` (Simplified Chinese) and `en` (English); surrounding spaces are ignored. Any other value (such as `ja`, `EN`, `zh_TW` or an empty string) is ignored and treated as not set
@@ -305,13 +306,14 @@ make quick-check                                        # Quick check and auto-f
 A: **Use SSH port forwarding** (secure, nothing exposed):
 
 1. Use default configuration (`MCP_WEB_HOST`: `127.0.0.1`)
-2. Set up SSH port forwarding:
+2. Set up SSH port forwarding (the local port does not have to match the remote one):
    - **VS Code Remote SSH**: Press `Ctrl+Shift+P` → "Forward a Port" → Enter `8765`
    - **Cursor SSH Remote**: Manually add port forwarding rule (port 8765)
-3. Open in local browser: `http://localhost:8765`
+3. Wait for the AI to call `interactive_feedback`. If no browser opens, the MCP log prints the URL, which contains a token: `http://127.0.0.1:8765/?token=…`
+4. Copy that whole URL, replace `127.0.0.1:8765` with your forwarded local address (e.g. `localhost:8765`, or `localhost:9999` after `ssh -L 9999:localhost:8765`), and open it in your local browser. The token is required: plain `http://localhost:8765` shows a "This address needs a token" page.
 
-> ⚠️ Older READMEs recommended `MCP_WEB_HOST=0.0.0.0` to expose the service directly. **No longer recommended**:
-> the Web UI and `/ws` endpoint have no authentication, so binding publicly lets anyone on the network read your session and submit feedback.
+> ⚠️ Older READMEs recommended `MCP_WEB_HOST=0.0.0.0` to expose the service directly. **Still not recommended**:
+> the token and your session travel over plain HTTP, so anyone on the network path can capture them and then read your session and submit feedback.
 
 For detailed solutions, refer to: [SSH Remote Environment Usage Guide](docs/en/ssh-remote/browser-launch-issues.md)
 

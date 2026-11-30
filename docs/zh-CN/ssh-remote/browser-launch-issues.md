@@ -17,7 +17,14 @@ SSH Remote 环境的限制：
 
 ## 解决方案
 
-### 步骤一：设置端口（可选）
+### 步骤一：设置主机与端口
+
+请保持 `MCP_WEB_HOST` 的默认值 `127.0.0.1`，通过 **SSH 端口转发**从本地访问 Web UI。
+
+> ⚠️ **不要**设置 `MCP_WEB_HOST=0.0.0.0`。v2.9.0 起 Web UI 需要每次启动时生成的 token，
+> 但绑定 `0.0.0.0` 时 token 与会话内容都走明文 HTTP，能监听网络的人截到 token 后，
+> 就能读取你的会话并提交反馈。SSH 端口转发能达到同样效果，又不会暴露服务。
+> 详见 [SECURITY.md](../../../SECURITY.md)。
 
 MCP Feedback Enhanced 默认使用端口 **8765**，您也可以自定义端口：
 
@@ -31,7 +38,7 @@ MCP Feedback Enhanced 默认使用端口 **8765**，您也可以自定义端口�
 
 ### 步骤三：查看端口并连接
 
-如果浏览器没有自动启动，您需要手动连接到 Web UI：
+如果浏览器没有自动启动，您需要手动连接到 Web UI。此时 MCP Log 总会打印「無法自動開啟瀏覽器，請手動開啟：<网址>」，网址含有 token，例如 `http://127.0.0.1:8765/?token=…`。
 
 #### 方法一：查看端口转发
 查看您的 SSH Remote 环境的端口转发设置，找到对应的本地端口：
@@ -39,15 +46,17 @@ MCP Feedback Enhanced 默认使用端口 **8765**，您也可以自定义端口�
 ![连接到 URL](../images/ssh-remote-connect-url.png)
 
 #### 方法二：使用 Debug 模式查看
-在 IDE 中开启 Debug 模式，选择「输出」→「MCP Log」，可以看到 Web UI 的 URL：
+在 IDE 中开启 Debug 模式，选择「输出」→「MCP Log」，可以看到 Web UI 的网址（含 `?token=` 部分）：
 
 ![Debug 模式查看端口](../images/ssh-remote-debug-port.png)
 
 ### 步骤四：在本地浏览器打开
 
-1. 复制 URL（通常是 `http://localhost:8765` 或其他端口）
-2. 在本地浏览器中粘贴并打开
-3. 开始使用 Web UI 进行反馈
+1. 从 MCP Log 复制完整网址，包含 `?token=…`（例如 `http://127.0.0.1:8765/?token=…`）
+2. 把 `127.0.0.1:8765` 换成端口转发的本地地址，通常是 `localhost:8765`；
+   本地端口不必和远程相同（用 `ssh -L 9999:localhost:8765` 时改成 `localhost:9999`）
+3. 在本地浏览器中粘贴并打开。之后 token 改存在 cookie，地址栏不再显示
+4. 开始使用 Web UI 进行反馈
 
 ## 端口转发设置
 
@@ -55,12 +64,12 @@ MCP Feedback Enhanced 默认使用端口 **8765**，您也可以自定义端口�
 1. 在 VS Code 中按 `Ctrl+Shift+P`
 2. 输入 "Forward a Port"
 3. 输入端口号（默认 8765）
-4. 在本地浏览器中访问 `http://localhost:8765`
+4. 在本地浏览器打开 MCP Log 里的网址，把 `127.0.0.1:8765` 换成转发后的本地地址（例如 `http://localhost:8765/?token=…`）
 
 ### Cursor SSH Remote
 1. 查看 Cursor 的端口转发设置
 2. 手动添加端口转发规则（端口 8765）
-3. 在本地浏览器中访问转发的端口
+3. 在本地浏览器打开 MCP Log 里的网址，把 `127.0.0.1:8765` 换成转发后的本地地址
 
 ## 重要提醒
 
@@ -71,7 +80,7 @@ MCP Feedback Enhanced 默认使用端口 **8765**，您也可以自定义端口�
 1. 等待 AI 模型调用 MCP 工具
 2. 系统自动启动 Web UI
 3. 查看端口转发或 Debug 日志
-4. 在本地浏览器中打开对应 URL
+4. 在本地浏览器中打开 MCP Log 里含 token 的网址，主机与端口换成转发后的本地地址
 
 ## 常见问题
 
@@ -86,6 +95,12 @@ A: 在 MCP 设置中修改端口号，或者等待系统自动选择其他可用
 
 ### Q: 找不到端口转发设置怎么办？
 A: 查看您的 SSH Remote 工具文档，或使用 Debug 模式查看 MCP Log 中的 URL。
+
+### Q: 看到「这个网址需要 token」的页面怎么办？
+A: v2.9.0 起 Web UI 只接受服务器打开的网址，网址带有 MCP 服务器每次启动时生成的 token。书签、手动输入的 `http://localhost:8765`，以及 MCP 服务器重启前就打开着的标签页，都会看到这个页面。**解决方法**：
+- 让 AI 再调用一次 `interactive_feedback`，在本地使用时会自动打开正确的网址
+- 远程使用时，从 MCP Log 复制含 `?token=` 的网址，把主机与端口换成转发后的地址
+- 确认浏览器允许 cookie：第一次打开后，token 会存在 cookie 里
 
 ### Q: 为什么没有接收到 MCP 新的反馈？
 A: 可能是 WebSocket 连接有问题。**解决方法**：直接重新刷新浏览器页面，这会重新建立 WebSocket 连接。

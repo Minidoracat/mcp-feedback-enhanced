@@ -2,6 +2,39 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
+## [v2.9.0] - Unreleased - Blocking DNS Rebinding with a Host Check and a Per-Session Token
+
+### 🌟 Highlights
+- Web pages can no longer use DNS rebinding to read your session or submit feedback in your place: the server checks the `Host` header, and the Web UI needs a token generated at every start.
+- The URL the server opens carries the token (`http://127.0.0.1:<port>/?token=…`); after the first visit it is swapped for a cookie and removed from the address bar.
+- Forwarding over SSH to a different local port now works, feedback included.
+
+### 🔒 Security
+- **DNS rebinding against the Web UI fixed**: reported privately as `GHSA-r627-jm6x-pj5r`. The server accepted any `Host` header and had no authentication. A page whose domain was re-pointed to `127.0.0.1` counted as same-origin in the browser, so with the default settings it could read the session content (AI summary, project path, feedback history, settings); when bound to `0.0.0.0` or `::` it could also overwrite settings and take over `/ws` to submit feedback in your place, which amounts to prompt injection into the AI agent. The v2.8.2 Origin check did not help: reads were never Origin-checked, and after rebinding the `Origin` equals the `Host`. Affects 2.8.6 and earlier.
+  - **Host check**: every HTTP request (`/static/*` included) and `/ws` must carry a host name that is `localhost`, an IP address, the value of `MCP_WEB_HOST`, or a name in `MCP_WEB_ALLOWED_HOSTS`; otherwise HTTP gets **400** `Invalid Host header` and `/ws` is closed with code 4000 before `accept()`. The port is not compared. A rebound request always carries the attacker's domain name, never an IP address.
+  - **Per-session token**: each Web server start generates a token with `secrets.token_urlsafe(32)`, reused by every AI call in that MCP server process. `GET /?token=<token>` redirects to `/` with a 303 and sets the cookie `mcp_feedback_token_<port>` (HttpOnly, SameSite=Lax, cleared when the browser closes). Pages, `/api/*` and `/ws` all need the cookie; `/static/*` does not. Without it `/api/*` gets **401** `{"error": "Invalid or missing token"}`, other pages get a 401 help page in three languages, and `/ws` is closed with code 4001. The token is accepted only in the query string of `GET /`, never in a header.
+  - **Strict same-origin**: state-changing `/api/*` requests and `/ws` need an `Origin` whose host:port equals the `Host` header, replacing the v2.8.2 rules (loopback names on the server's port; `Origin` equal to `Host` only on a wildcard bind). Requests without `Origin` and desktop WebView origins are still allowed; 403 (`/ws`: code 4003) and 415 are unchanged.
+  - The remaining known limits — local programs running as you can read the token, the token shows up on the browser's command line, the cookie is not port-specific, and on `0.0.0.0` the token travels over plain HTTP — are listed in [SECURITY.md](https://github.com/Minidoracat/mcp-feedback-enhanced/blob/main/SECURITY.md).
+  - Thanks to the reporter for the detailed analysis.
+
+### 🐛 Bug Fixes
+- **Forwarding to a different local port could not submit feedback**: with `ssh -L 9999:localhost:8765` and the like, v2.6.1 to v2.8.6 opened the page, but the Origin check blocked `/ws` and writes. It now works end to end.
+- **Wrong URL opened on a `0.0.0.0` or `::` bind**: the server opened `http://0.0.0.0:8765`, which browsers on Windows cannot reach, or the invalid `http://:::8765`. It now opens `127.0.0.1` or `[::1]`.
+
+### 📋 Usage Instructions
+- **Bookmarks and a hand-typed `http://localhost:8765`** now show the 401 help page: ask the AI to call `interactive_feedback` again and the right URL opens automatically. The browser must accept cookies.
+- **After the MCP server restarts**, old tabs cannot reconnect; the next AI call opens a new URL.
+- **Where to find the URL**: if the browser cannot be opened, the MCP log (stderr) always prints `無法自動開啟瀏覽器，請手動開啟：<URL>`; with `MCP_DEBUG=true` the debug log prints it as well. For remote work, copy the URL with `?token=` and replace the host and port with your forwarded address.
+- **Monitoring with `curl`**: a 401 response means the service is running.
+- **New environment variable `MCP_WEB_ALLOWED_HOSTS`**: extra host names to accept in the `Host` header (comma-separated, no port, case-insensitive, no wildcards), for reaching the Web UI through a host name other than `localhost`, an IP address or `MCP_WEB_HOST`.
+
+### ✅ Tests
+- `test_host_and_token.py` — replays the reported read, write and `/ws` requests with a rebound `Host` and checks for 400/4000; covers the token-to-cookie exchange, 401/4001 without the cookie, and an SSH forward to a different port end to end.
+- `test_websocket_origin.py`, `test_cross_site_writes.py` — updated to the strict same-origin rule.
+- Integration tests add a negative test against a real server.
+
+---
+
 ## [v2.8.6] - 2026-11-30 - Image Size Limit Fix
 
 ### 🌟 Highlights
