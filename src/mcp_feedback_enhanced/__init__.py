@@ -16,7 +16,7 @@ MCP Interactive Feedback Enhanced
 - 重構的模組化架構
 """
 
-__version__ = "2.9.0"
+__version__ = "2.9.1"
 __author__ = "Minidoracat"
 __email__ = "minidora0702@gmail.com"
 
