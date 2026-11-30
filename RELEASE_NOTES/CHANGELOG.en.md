@@ -2,6 +2,34 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
+## [v2.9.1] - Unreleased - Web UI Hardening and an IPv6 Startup Fix
+
+### 🌟 Highlights
+- Other web pages can no longer show the Web UI inside a frame, and the unused API documentation pages are off.
+- `MCP_WEB_HOST=::` with `MCP_WEB_PORT=0` now starts.
+
+### 🔒 Security
+- **Pages on other local ports could frame the Web UI** ([#270](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/270)): for the `SameSite=Lax` token cookie, a page on another port of the same host counts as the same site, so it could load the full Web UI in an iframe with the cookie attached. Every response that passes the access checks now carries `Content-Security-Policy: frame-ancestors 'none'`.
+- **FastAPI's `/docs`, `/redoc` and `/openapi.json` are off** ([#270](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/270)): they opened with the token cookie, and `/docs` loaded JavaScript from cdn.jsdelivr.net. They now return 404.
+- **`MCP_API_CACHE_AGE` now sends `Cache-Control: private`** ([#270](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/270)) instead of `public`, so only the browser may cache `/api/*` responses. The default (`0`, no caching) is unchanged.
+
+### 🐛 Bug Fixes
+- **`MCP_WEB_HOST=::` with `MCP_WEB_PORT=0` failed at startup** ([#271](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/271)): the port was picked with an IPv4 socket, which cannot bind `::`, so startup stopped with `socket.gaierror`. IPv6 addresses now get an IPv6 socket; host names still resolve over IPv4 as before.
+
+### 🧹 Cleanup
+- **No more exception for desktop WebView origins** ([#272](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/272)): `tauri://localhost`, `https://tauri.localhost` and `http://tauri.localhost` were accepted as `Origin`, but the desktop shell loads `http://127.0.0.1:<port>` directly, so its `Origin` already equals the `Host` (checked on Windows, macOS and Linux). Only requests without an `Origin` are still exempt.
+- **Removed the Web UI's handling of WebSocket close code 4004** ([#272](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/272)): the server refuses the handshake before `accept()`, so the browser only ever sees code 1006 and reconnects as after any other disconnect. Behaviour is unchanged.
+
+### 📋 Usage Instructions
+- **The Web UI can no longer be shown inside an iframe.** Open it in a browser tab or in the desktop app. Pages on other sites could not use it in a frame since v2.9.0 either: the browser does not send the token cookie there, so the frame only showed the 401 help page.
+
+### ✅ Tests
+- `test_host_and_token.py` — the API documentation paths return 404 with a valid cookie; pages carry `frame-ancestors 'none'`; `MCP_WEB_HOST=::` with `MCP_WEB_PORT=0` picks a port.
+- `test_gzip_compression.py` — `/api/*` caching uses `private`.
+- Tests that accepted almost any result now check the actual result ([#272](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/272)): `/ws` without a session (code 4004), the static file request (it asked for a file that does not exist), `/api/current-session` without a session (404) and a request that refuses compression. One always-true check and one test without assertions were removed.
+
+---
+
 ## [v2.9.0] - 2026-11-30 - Blocking DNS Rebinding with a Host Check and a Per-Session Token
 
 ### 🌟 Highlights

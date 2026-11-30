@@ -200,7 +200,7 @@ mcp-feedback-enhanced [server | test (--web | --desktop) | version]
 | `MCP_GZIP_MIN_SIZE` | 回應超過此位元組數才 Gzip 壓縮 | `1000` |
 | `MCP_GZIP_LEVEL` | Gzip 壓縮等級 | `6` |
 | `MCP_STATIC_CACHE_AGE` | `/static/` 的快取秒數 | `3600` |
-| `MCP_API_CACHE_AGE` | `/api/` 的快取秒數，`0` 表示不加快取標頭 | `0` |
+| `MCP_API_CACHE_AGE` | `/api/` 的快取秒數，只讓瀏覽器快取（`Cache-Control: private`）；`0` 表示不快取（`no-cache, no-store, must-revalidate`） | `0` |
 
 ```bash
 # 範例
@@ -386,7 +386,9 @@ MCP_DEBUG=true uvx mcp-feedback-enhanced@latest test --web
 程式沒有 CORS 設定。每個請求依序經過三層檢查：
 - **Host header**：主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱（不比較埠），否則 HTTP 回 400、`/ws` 以代碼 4000 關閉，用來擋 DNS rebinding
 - **token**：每次啟動產生一個 token，只放在伺服器自動開啟的網址裡；`GET /?token=<token>` 換成 HttpOnly cookie 後轉回 `/`。`/static/*` 以外的請求都要這個 cookie，否則 `/api/*` 回 401、其他頁面回 401 說明頁、`/ws` 以代碼 4001 關閉
-- **Origin 與 Content-Type**：`/ws` 與 `/api/*` 的非 GET/HEAD/OPTIONS 請求，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（或是桌面應用程式的來源），否則 `/ws` 以代碼 4003 關閉、`/api/*` 回 403；沒有帶 Origin 的請求直接放行。`/api/*` 的非 GET/HEAD/OPTIONS 請求還要求 `Content-Type: application/json`，不符回 415
+- **Origin 與 Content-Type**：`/ws` 與 `/api/*` 的非 GET/HEAD/OPTIONS 請求，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header，否則 `/ws` 以代碼 4003 關閉、`/api/*` 回 403；沒有帶 Origin 的請求直接放行（桌面殼直接載入 `http://127.0.0.1:<port>`，Origin 本來就等於 Host）。`/api/*` 的非 GET/HEAD/OPTIONS 請求還要求 `Content-Type: application/json`，不符回 415
+
+通過檢查的回應都帶 `Content-Security-Policy: frame-ancestors 'none'`，其他網頁不能用 iframe 嵌入 Web UI；FastAPI 的 `/docs`、`/redoc`、`/openapi.json` 已關閉。
 
 token 擋的是惡意網頁，擋不了以同一個使用者身分執行的本機程式（它們讀得到 MCP log 與桌面殼的環境變數）。綁 `0.0.0.0` 時 token 走明文 HTTP，因此 `MCP_WEB_HOST` 請維持預設的 `127.0.0.1`。其他已知限制見 [SECURITY.md](../../SECURITY.md)。
 

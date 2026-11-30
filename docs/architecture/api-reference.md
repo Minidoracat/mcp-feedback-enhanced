@@ -68,7 +68,9 @@ def get_system_info() -> str
 
 1. **Host header**：主機名稱必須是 `localhost`、任何 IP 位址、`MCP_WEB_HOST` 的值，或 `MCP_WEB_ALLOWED_HOSTS` 列的名稱（不比較埠），否則 HTTP 回 `400`，內文為 `Invalid Host header. Open the Web UI by IP address or localhost, or list this host name in MCP_WEB_ALLOWED_HOSTS.`（不回顯 Host 值），`/ws` 在 accept 前以代碼 `4000` 關閉。`/static/*` 也檢查。
 2. **token cookie**：除 `/static/*` 與帶正確 `?token=` 的 `GET /` 外，都要 cookie `mcp_feedback_token_<port>`（`<port>` 是瀏覽器看到的埠）。沒有或錯誤時 `/api/*` 回 `401` `{"error": "Invalid or missing token"}`，其他頁面回 401 說明頁，`/ws` 以代碼 `4001` 關閉。token 只從 `GET /` 的 query 接受，不接受 header。
-3. **Origin／Content-Type**：非 GET/HEAD/OPTIONS 的 `/api/*` 與 `/ws`，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（嚴格同源，否則 `403`／代碼 `4003`）；沒有 Origin 的請求與桌面 WebView 來源放行。非 GET/HEAD/OPTIONS 的 `/api/*` 另外必須是 `Content-Type: application/json`（否則 `415`）。
+3. **Origin／Content-Type**：非 GET/HEAD/OPTIONS 的 `/api/*` 與 `/ws`，瀏覽器帶來的 Origin 的 host:port 必須等於 Host header（嚴格同源，否則 `403`／代碼 `4003`）；沒有 Origin 的請求放行（桌面殼在視窗頂層載入 `http://127.0.0.1:<port>`，Origin 本來就等於 Host）。非 GET/HEAD/OPTIONS 的 `/api/*` 另外必須是 `Content-Type: application/json`（否則 `415`）。
+
+通過這三道檢查的回應都帶 `Content-Security-Policy: frame-ancestors 'none'`，其他網頁不能用 iframe 嵌入 Web UI。FastAPI 的 `/docs`、`/redoc`、`/openapi.json` 已關閉（帶 cookie 也回 `404`）。
 
 ### HTTP 端點
 
@@ -176,7 +178,7 @@ def get_system_info() -> str
 ws://127.0.0.1:{port}/ws
 ```
 
-依序檢查：Host header 不允許時以代碼 `4000` 關閉；沒有正確的 token cookie 時以代碼 `4001` 關閉；瀏覽器帶來的 Origin 的 host:port 不等於 Host header 時以代碼 `4003` 關閉（以上都在 accept 前）；沒有活躍會話時以代碼 `4004` 關閉。一個會話只保留最新的一條連線。
+依序檢查：Host header 不允許時以代碼 `4000` 關閉；沒有正確的 token cookie 時以代碼 `4001` 關閉；瀏覽器帶來的 Origin 的 host:port 不等於 Host header 時以代碼 `4003` 關閉；沒有活躍會話時以代碼 `4004` 關閉。這些都在 accept 前，uvicorn 會改以 HTTP `403` 拒絕握手，瀏覽器只收到關閉碼 `1006`，看不到上面的代碼。一個會話只保留最新的一條連線。
 
 #### 訊息格式
 所有訊息都是 JSON 物件，以 `type` 區分種類，其他欄位與 `type` 放在同一層，沒有 `data` 包裝：
@@ -510,6 +512,8 @@ togglePause: function()
 - `4001`: 沒有或錯誤的 token cookie
 - `4003`: Origin 不等於 Host header
 - `4004`: 沒有活躍會話
+
+以上都在 accept 前送出，uvicorn 改以 HTTP `403` 拒絕握手，瀏覽器只收到 `1006`；只有 Starlette `TestClient` 這類 ASGI 測試工具看得到這些代碼。
 
 沒有 `error` 訊息類型或錯誤碼列舉；伺服器以 `notification` 訊息的 `code` 與 `severity` 告知前端。
 

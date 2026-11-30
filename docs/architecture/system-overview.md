@@ -338,7 +338,7 @@ textarea-height-manager → app
 **網路**：
 - **連線沿用**: 同一個分頁在多次 AI 呼叫間沿用同一條 WebSocket 連線，新會話建立時直接轉給新會話
 - **Gzip 壓縮**: 回應超過 `MCP_GZIP_MIN_SIZE`（預設 1000 位元組）時，以 `MCP_GZIP_LEVEL`（預設 6）壓縮
-- **快取標頭**: `/static/` 預設快取 3600 秒；`/api/` 預設不加快取標頭（`MCP_API_CACHE_AGE=0`），翻譯經 `/api/translations` 取得，因此預設也不快取
+- **快取標頭**: `/static/` 預設快取 3600 秒；`/api/` 預設不快取（`MCP_API_CACHE_AGE=0`，回 `no-cache, no-store, must-revalidate`），設定秒數後回 `private, max-age=<秒數>`，只讓瀏覽器快取。翻譯經 `/api/translations` 取得，因此預設也不快取
 
 **啟動**：
 - 所有 JavaScript 模組都在 `feedback.html` 以 `<script>` 標籤一次載入，沒有按需載入

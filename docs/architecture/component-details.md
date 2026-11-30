@@ -859,7 +859,7 @@ WebSocketManager.prototype.send = function(data) {
 
 `processMessage()` 自行處理 `connection_established`、`heartbeat_response`、`ping`（回 `pong`）與 `update_timeout_settings`，所有訊息再交給 `onMessage` 回呼（`FeedbackApp.handleWebSocketMessage()`）；`startHeartbeat()` 依 `heartbeatFrequency`（60000 毫秒）定期送出 `heartbeat`。
 
-斷線時 `handleClose()` 依關閉碼決定是否重連：`4004`（沒有活躍會話）與 `1000`（正常關閉）不重連，瀏覽器離線時也不重連；其他情況由 `handleReconnection()` 以指數退避（1 秒 × 2^(N−1)，加 0–1 秒抖動，最多 30 秒）重連，最多 5 次。連線成功時 `handleOpen()` 把重連次數歸零。
+斷線時 `handleClose()` 一律顯示斷線並呼叫 `handleReconnection()`，由 `shouldAttemptReconnect()` 決定是否重連：`1000`（正常關閉）與瀏覽器離線時不重連；其他情況以指數退避（1 秒 × 2^(N−1)，加 0–1 秒抖動，最多 30 秒）重連，最多 5 次。伺服器拒絕連線（Host、token、Origin 不符或沒有活躍會話）都在 accept 前，瀏覽器只收到 `1006`，因此照一般斷線重連。連線成功時 `handleOpen()` 把重連次數歸零。
 
 **connection-monitor.js - 連線監控**：
 - `ConnectionMonitor` 從 `WebSocketManager` 的 `onConnectionStatusChange` 接收連線狀態，更新右上角狀態與統計面板

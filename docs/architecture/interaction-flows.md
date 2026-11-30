@@ -220,7 +220,7 @@ sequenceDiagram
 
 #### 3.2 WebSocket 連線處理
 `/ws`（`websocket_endpoint()`）的處理順序：
-1. Host header 不允許時以代碼 4000 關閉；沒有正確的 token cookie 時以代碼 4001 關閉；Origin 的 host:port 不等於 Host header 時以代碼 4003 關閉；沒有活躍會話時以代碼 4004 關閉
+1. Host header 不允許時以代碼 4000 關閉；沒有正確的 token cookie 時以代碼 4001 關閉；Origin 的 host:port 不等於 Host header 時以代碼 4003 關閉；沒有活躍會話時以代碼 4004 關閉（以上都在 accept 前，瀏覽器只看到握手失敗，關閉碼是 1006）
 2. 接受連線，`session.websocket = websocket`（取代舊連線），呼叫 `session.on_client_connected()`
 3. 送出 `connection_established`；有 `_pending_session_update` 時接著送 `session_updated` 並清除標記，否則送 `status_update`
 4. 迴圈讀取文字訊息並交給 `handle_websocket_message()`；會話已切換或連線不符時結束迴圈
@@ -568,10 +568,9 @@ stateDiagram-v2
 重連由 `WebSocketManager`（`websocket-manager.js`）處理，連線狀態經 `onConnectionStatusChange` 交給 `ConnectionMonitor`（`connection-monitor.js`）顯示：
 
 - **關閉碼決定是否重連**（`handleClose()`、`shouldAttemptReconnect()`）：
-  - `4004`（沒有活躍會話）：顯示斷線，不重連
   - `1000`（正常關閉，例如伺服器清理會話時以 `reason="會話清理"` 關閉）：不重連
   - 瀏覽器回報離線（`offline` 事件）：不重連；恢復上線（`online` 事件）時把重連次數歸零，1 秒後重新連線
-  - 其他關閉碼：重連，直到 `MAX_RECONNECT_ATTEMPTS`（5 次）用完，之後提示「WebSocket 連線失敗，請重新整理頁面重試」
+  - 其他關閉碼：重連，直到 `MAX_RECONNECT_ATTEMPTS`（5 次）用完，之後提示「WebSocket 連線失敗，請重新整理頁面重試」。伺服器在 accept 前拒絕連線（Host、token、Origin 不符或沒有活躍會話）時，瀏覽器收到的是 `1006`，也屬於這一類
 - **延遲**：指數退避，`DEFAULT_RECONNECT_DELAY`（1000 毫秒）× 2^(第 N 次 − 1)，加上 0–1 秒隨機抖動，最多 30 秒
 - **連線成功**（`handleOpen()`）：重連次數與延遲歸零，啟動心跳並送出 `get_status` 取得目前狀態
 - **心跳**：連線期間每 `DEFAULT_HEARTBEAT_FREQUENCY`（60000 毫秒）送一次 `{type: 'heartbeat', timestamp}`；收到 `heartbeat_response` 時，`ConnectionMonitor` 以送出到收到的時間差計算延遲

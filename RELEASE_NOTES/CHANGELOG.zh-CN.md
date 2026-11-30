@@ -2,6 +2,34 @@
 
 本文件记录了 **MCP Feedback Enhanced** 的所有版本更新内容。
 
+## [v2.9.1] - 未发布 - 加强 Web UI 防护并修复 IPv6 启动失败
+
+### 🌟 版本亮点
+- 其他网页不能再把 Web UI 放进 iframe 显示，用不到的 API 文档页也已关闭。
+- `MCP_WEB_HOST=::` 搭配 `MCP_WEB_PORT=0` 可以正常启动了。
+
+### 🔒 安全修复
+- **同一台主机其他端口的网页可以嵌入 Web UI**（[#270](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/270)）：对 `SameSite=Lax` 的 token cookie 来说，同一台主机其他端口的网页算同站，所以能在 iframe 里带着 cookie 加载完整的 Web UI。现在通过访问检查的响应都带 `Content-Security-Policy: frame-ancestors 'none'`。
+- **关闭 FastAPI 的 `/docs`、`/redoc`、`/openapi.json`**（[#270](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/270)）：带着 token cookie 就能打开，而且 `/docs` 会从 cdn.jsdelivr.net 加载 JavaScript。现在一律返回 404。
+- **`MCP_API_CACHE_AGE` 改为发送 `Cache-Control: private`**（[#270](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/270)），不再是 `public`，`/api/*` 的响应只让浏览器自己缓存。默认值（`0`，不缓存）不变。
+
+### 🐛 问题修复
+- **`MCP_WEB_HOST=::` 搭配 `MCP_WEB_PORT=0` 启动失败**（[#271](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/271)）：选端口时用的是 IPv4 socket，绑定不了 `::`，启动时抛出 `socket.gaierror`。现在 IPv6 地址改用 IPv6 socket；主机名照旧以 IPv4 解析。
+
+### 🧹 代码清理
+- **不再特别放行桌面 WebView 来源**（[#272](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/272)）：原本 `tauri://localhost`、`https://tauri.localhost`、`http://tauri.localhost` 都被当成可信的 Origin，但桌面壳是直接加载 `http://127.0.0.1:<port>`，Origin 本来就等于 Host（已在 Windows、macOS、Linux 确认）。现在只有不带 Origin 的请求例外放行。
+- **移除 Web UI 对 WebSocket 关闭码 4004 的处理**（[#272](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/272)）：服务器在 `accept()` 前就拒绝握手，浏览器只会收到 1006，按一般断线重连。行为不变。
+
+### 📋 使用说明
+- **Web UI 不能再放进 iframe 显示**，请用浏览器标签页或桌面应用打开。其他网站的页面从 v2.9.0 起本来就无法在 iframe 里使用：浏览器在那里不发送 token cookie，iframe 只会显示 401 说明页。
+
+### ✅ 测试
+- `test_host_and_token.py`：带正确 cookie 时 API 文档路径返回 404；页面带 `frame-ancestors 'none'`；`MCP_WEB_HOST=::` 搭配 `MCP_WEB_PORT=0` 能选到端口。
+- `test_gzip_compression.py`：`/api/*` 缓存用 `private`。
+- 几乎什么结果都会通过的测试改为检查实际结果（[#272](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/272)）：没有会话时的 `/ws`（代码 4004）、静态文件请求（原本请求的文件不存在）、没有会话时的 `/api/current-session`（404），以及拒绝压缩的请求；另外删掉一个恒真的检查与一个没有断言的测试。
+
+---
+
 ## [v2.9.0] - 2026-11-30 - 以 Host 检查与每次启动的 token 挡下 DNS rebinding
 
 ### 🌟 版本亮点

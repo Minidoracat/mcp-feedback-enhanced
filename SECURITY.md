@@ -93,8 +93,11 @@ requests were never Origin-checked, and after rebinding the `Origin` equals the
    port equal the `Host` header (strict same-origin). This replaces the v2.8.2
    rules ("loopback names on the server's port" and "`Origin` equals `Host` on a
    wildcard bind"). Requests without an `Origin` header and desktop WebView
-   origins are still allowed. A mismatch gets **403** (`/ws`: code **4003**), and
-   a `Content-Type` other than `application/json` still gets **415**.
+   origins are still allowed. (Since v2.9.1, desktop WebView origins are no
+   longer special-cased: the desktop shell loads `http://127.0.0.1:<port>`
+   directly, so its `Origin` already equals `Host`.) A mismatch gets **403**
+   (`/ws`: code **4003**), and a `Content-Type` other than `application/json`
+   still gets **415**.
 
 When bound to `0.0.0.0` or `::`, the URL that is opened now uses `127.0.0.1` or
 `[::1]`. Previously it was `http://0.0.0.0:8765`, which browsers on Windows cannot
@@ -255,7 +258,9 @@ tool as local, single-user development tooling:
   accounts on the same machine can see it with `ps`.
 - **The cookie is not port-specific.** Browsers send cookies to every port of the
   same host name, so the token cookie also reaches other local services on that
-  name. It is HttpOnly, so JavaScript on their pages cannot read it.
+  name. It is HttpOnly, so JavaScript on their pages cannot read it, and since
+  v2.9.1 their pages cannot load the Web UI in a frame either
+  (`frame-ancestors 'none'`).
 - **`MCP_WEB_HOST=0.0.0.0` sends the token over plain HTTP.** Anyone who can watch
   the traffic can capture it. Still not recommended; use SSH port forwarding
   instead.
