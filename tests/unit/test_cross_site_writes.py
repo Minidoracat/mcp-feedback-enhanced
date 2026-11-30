@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 from fastapi import WebSocketDisconnect
-from fastapi.testclient import TestClient
 
 
 SETTINGS = {"language": "zh-TW", "autoSubmitEnabled": False}
@@ -31,7 +30,7 @@ WRITE_ENDPOINTS = [
 
 
 @pytest.fixture
-def env(web_ui_manager, test_project_dir, tmp_path, monkeypatch):
+def env(web_ui_manager, web_client, test_project_dir, tmp_path, monkeypatch):
     """把 home 導到 tmp_path，預先放好設定檔，並建立一個活躍會話"""
     # Windows 的 Path.home() 讀 USERPROFILE，其他平台讀 HOME
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -47,7 +46,7 @@ def env(web_ui_manager, test_project_dir, tmp_path, monkeypatch):
 
     web_ui_manager.create_session(str(test_project_dir), "摘要")
     session = web_ui_manager.get_current_session()
-    client = TestClient(web_ui_manager.app)
+    client = web_client
     same_origin = f"http://127.0.0.1:{web_ui_manager.port}"
     yield web_ui_manager, session, client, same_origin, settings_file, history_file
     session._cleanup_sync()
@@ -224,7 +223,7 @@ class TestAllowsSameOriginJson:
 
 
 class TestWildcardBind:
-    """綁 0.0.0.0 時，Origin 的 host:port 必須等於請求的 Host header"""
+    """綁 0.0.0.0 時，Origin 的 host:port 必須等於請求的 Host header（同源）"""
 
     def test_origin_matching_host_header_allowed(self, env):
         manager, _, client, _, settings_file, _ = env
@@ -264,16 +263,18 @@ class TestWildcardBind:
         manager, _, client, _, _, _ = env
         manager.host = "0.0.0.0"  # noqa: S104
         lan = f"192.168.1.50:{manager.port}"
+        # 絕對網址才會帶 token cookie；Host 照樣覆寫成區網位址
+        ws_url = f"ws://127.0.0.1:{manager.port}/ws"
 
         with pytest.raises(WebSocketDisconnect) as exc_info:
             with client.websocket_connect(
-                "/ws",
+                ws_url,
                 headers={"Origin": f"http://evil.example:{manager.port}", "Host": lan},
             ):
                 pass
         assert exc_info.value.code == 4003
 
         with client.websocket_connect(
-            "/ws", headers={"Origin": f"http://{lan}", "Host": lan}
+            ws_url, headers={"Origin": f"http://{lan}", "Host": lan}
         ) as ws:
             assert ws.receive_json()["type"] == "connection_established"

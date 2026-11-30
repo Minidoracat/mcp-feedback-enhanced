@@ -6,14 +6,21 @@
 設置 Web UI 的主要路由和處理邏輯。
 """
 
+import ipaddress
 import json
+import secrets
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from fastapi import Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 
 from ... import __version__
 from ...debug import web_debug_log as debug_log
@@ -47,12 +54,13 @@ def load_user_layout_settings() -> str:
         return "combined-vertical"
 
 
-# 瀏覽器不受 same-origin policy 限制地開啟 WebSocket，因此 /ws 必須自行驗證 Origin，
-# 否則惡意網頁可從使用者瀏覽器連上本機服務（Cross-Site WebSocket Hijacking）。
-# 跨站網頁同樣能以 CORS simple request 對 /api/* 送出 POST（讀不到回應但會生效），
-# 所以會改狀態的 HTTP 請求也走同一個檢查（GHSA-x999-258q-h9mh）。
+# 本服務只給本機（或 SSH 轉送後）的瀏覽器用。每個 HTTP 請求與 /ws 依序過三道檢查：
+# 1. Host（GHSA-r627-jm6x-pj5r）：DNS rebinding 把攻擊者的網域改指向 127.0.0.1 後，
+#    瀏覽器把它當同源，但 Host 一定是攻擊者的網域名稱。
+# 2. token：每次啟動產生一個，只放在開給瀏覽器的網址，換成 HttpOnly cookie 後才驗證。
+# 3. Origin 與 Content-Type：只查會改狀態的請求與 /ws。瀏覽器開 WebSocket、送 simple
+#    request 都不受 same-origin policy 限制（CSWSH、GHSA-x999-258q-h9mh）。
 # 桌面應用與非瀏覽器客戶端不會送 Origin，這種情況放行。
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 # Tauri WebView 依平台使用不同的自訂 scheme
 _DESKTOP_ORIGINS = frozenset(
     {
@@ -61,61 +69,130 @@ _DESKTOP_ORIGINS = frozenset(
         "http://tauri.localhost",
     }
 )
+_AUTH_COOKIE_PREFIX = "mcp_feedback_token_"
+_NO_STORE = {"Cache-Control": "no-store"}
 
 
-def is_allowed_origin(origin: str, host: str, port: int, host_header: str) -> bool:
+def _split_host(host_header: str) -> tuple[str, int | None]:
+    """拆出 Host header 的主機名稱（小寫）與埠；不是 host[:port] 格式時丟 ValueError"""
+    parts = urlsplit(f"//{host_header}")
+    if parts.username is not None or parts.path or parts.query or parts.fragment:
+        raise ValueError(f"not a host[:port]: {host_header!r}")
+    return (parts.hostname or "").lower(), parts.port
+
+
+def is_allowed_host(
+    host_header: str, bound_host: str, extra_hosts: frozenset[str]
+) -> bool:
+    """判斷請求的 Host header 是否可信（擋 DNS rebinding）
+
+    放行 localhost、任何 IP 位址、綁定的主機，以及 MCP_WEB_ALLOWED_HOSTS 列的名稱。
+    rebinding 的 Host 一定是攻擊者的網域名稱，IP 位址不可能是 rebinding。
+    不比埠：SSH 轉送的本機埠可以和伺服器埠不同。
+    """
+    try:
+        hostname, _ = _split_host(host_header)
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    if hostname in ("localhost", bound_host.lower()) or hostname in extra_hosts:
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return True
+
+
+def token_cookie_name(host_header: str) -> str:
+    """token cookie 的名稱；host_header 必須已通過 is_allowed_host
+
+    cookie 不分埠，用瀏覽器看到的埠命名，同一主機上的多個伺服器與 SSH 轉送才不會互蓋。
+    """
+    _, port = _split_host(host_header)
+    return f"{_AUTH_COOKIE_PREFIX}{port or ''}"
+
+
+def _token_matches(candidate: str | None, token: str) -> bool:
+    # 先編碼：compare_digest 遇到非 ASCII 的 str 會丟 TypeError
+    return candidate is not None and secrets.compare_digest(
+        candidate.encode(), token.encode()
+    )
+
+
+def is_allowed_origin(origin: str, host_header: str) -> bool:
     """判斷瀏覽器請求的 Origin 是否可信（/ws 與會改狀態的 HTTP 請求共用）
+
+    Origin 必須與瀏覽器連上的 host:port（Host header）同源。
+    host_header 必須已通過 is_allowed_host，否則 rebinding 後 Origin 一樣等於 Host。
 
     Args:
         origin: 請求的 Origin header（空字串代表未提供）
-        host: 伺服器綁定的主機
-        port: 伺服器綁定的埠
-        host_header: 請求的 Host header，綁定 0.0.0.0 / :: 時用來比對 Origin
+        host_header: 請求的 Host header
 
     Returns:
         bool: True 表示允許
     """
     # 非瀏覽器客戶端（桌面應用、CLI 工具）不會帶 Origin
-    if not origin:
-        return True
-
-    if origin in _DESKTOP_ORIGINS:
+    if not origin or origin in _DESKTOP_ORIGINS:
         return True
 
     parts = urlsplit(origin)
     if parts.scheme not in ("http", "https"):
         return False
-
-    # 埠必須與本服務一致，這能擋掉 http://evil.example 之類的來源
     try:
         origin_port = parts.port
+        target = _split_host(host_header)
     except ValueError:
         return False
-    if origin_port != port:
-        return False
-
     hostname = (parts.hostname or "").lower()
-    if hostname in _LOOPBACK_HOSTS:
-        return True
-
-    if host in ("0.0.0.0", "::"):
-        # 綁定萬用位址時無法預知對外位址：Origin 必須正是瀏覽器連上的 host:port。
-        # 只比埠會放行任何同埠的外站（GHSA-x999-258q-h9mh）
-        target = urlsplit(f"//{host_header}")
-        try:
-            target_port = target.port
-        except ValueError:
-            return False
-        target_hostname = (target.hostname or "").lower()
-        return bool(hostname) and (hostname, origin_port) == (
-            target_hostname,
-            target_port,
-        )
-
-    return hostname == host.lower()
+    return bool(hostname) and (hostname, origin_port) == target
 
 
-# 不會改狀態的方法；其餘方法打 /api/* 都要通過 reject_cross_site_writes
+# 沒有有效 token 時的說明頁。只有 /?token= 正確才轉址，所以不會轉址迴圈
+_AUTH_REQUIRED_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Feedback Enhanced</title>
+</head>
+<body style="font-family: system-ui, sans-serif; max-width: 44rem; margin: 3rem auto;
+ padding: 0 1rem; line-height: 1.6">
+<h1>This address needs a token</h1>
+<p>MCP Feedback Enhanced makes a new token each time it starts.</p>
+<ol>
+<li>Ask the AI to call <code>interactive_feedback</code> again.
+ The browser opens the correct address.</li>
+<li>Remote (SSH) work: copy the address with <code>?token=</code> from the MCP log,
+ then change the host and port to the ones you forward.</li>
+<li>Allow cookies for this site.</li>
+</ol>
+<hr>
+<h2>這個網址需要 token</h2>
+<p>MCP Feedback Enhanced 每次啟動都會產生新的 token。</p>
+<ol>
+<li>讓 AI 再呼叫一次 <code>interactive_feedback</code>，瀏覽器會自動開啟正確的網址。</li>
+<li>遠端（SSH）開發：從 MCP log 複製含 <code>?token=</code> 的網址，
+把主機與埠換成你轉送的位址。</li>
+<li>瀏覽器要允許這個網站的 cookie。</li>
+</ol>
+<hr>
+<h2>这个网址需要 token</h2>
+<p>MCP Feedback Enhanced 每次启动都会生成新的 token。</p>
+<ol>
+<li>让 AI 再调用一次 <code>interactive_feedback</code>，浏览器会自动打开正确的网址。</li>
+<li>远程（SSH）开发：从 MCP log 复制含 <code>?token=</code> 的网址，
+把主机与端口换成你转发的地址。</li>
+<li>浏览器要允许这个网站的 cookie。</li>
+</ol>
+</body>
+</html>
+"""
+
+
+# 不會改狀態的方法；其餘方法打 /api/* 都要通過 guard_requests 的 Origin 與 Content-Type 檢查
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
@@ -128,18 +205,47 @@ def setup_routes(manager: "WebUIManager"):
     """設置路由"""
 
     @manager.app.middleware("http")
-    async def reject_cross_site_writes(request: Request, call_next):
-        """擋下跨站對 /api/* 的寫入（GHSA-x999-258q-h9mh）
+    async def guard_requests(request: Request, call_next):
+        """每個 HTTP 請求依序查 Host、token、Origin 與 Content-Type
 
-        之後新增的 POST /api/* 也自動受保護，不必各自檢查。
+        最後註冊，所以在最外層；之後新增的路由也自動受保護，不必各自檢查。
         跨站網頁不需 preflight 就能送出 text/plain 等 simple request；
         要求 application/json 會逼它先 preflight，而本服務不核准任何 CORS。
         """
-        if request.method not in _SAFE_METHODS and request.url.path.startswith("/api/"):
+        path = request.url.path
+        host_header = request.headers.get("host", "")
+        if not is_allowed_host(host_header, manager.host, manager.allowed_hosts):
+            debug_log(f"拒絕 Host 不受信任的 {request.method} {path}")
+            return PlainTextResponse("Invalid Host header", status_code=400)
+
+        # 通知圖示等靜態檔不保證帶 cookie，也沒有會話資料
+        if not path.startswith("/static/"):
+            cookie_name = token_cookie_name(host_header)
+            if request.method == "GET" and path == "/":
+                query_token = request.query_params.get("token")
+                if _token_matches(query_token, manager.auth_token):
+                    # 換成 cookie 再轉回 /，token 不留在網址列、瀏覽紀錄與 Referer
+                    response = RedirectResponse("/", status_code=303, headers=_NO_STORE)
+                    response.set_cookie(
+                        cookie_name, manager.auth_token, httponly=True, samesite="lax"
+                    )
+                    return response
+            if not _token_matches(request.cookies.get(cookie_name), manager.auth_token):
+                debug_log(f"拒絕沒有有效 token 的 {request.method} {path}")
+                if path.startswith("/api/"):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"error": "Invalid or missing token"},
+                        headers=_NO_STORE,
+                    )
+                return HTMLResponse(
+                    _AUTH_REQUIRED_PAGE, status_code=401, headers=_NO_STORE
+                )
+
+        if request.method not in _SAFE_METHODS and path.startswith("/api/"):
             origin = request.headers.get("origin", "")
-            host_header = request.headers.get("host", "")
-            if not is_allowed_origin(origin, manager.host, manager.port, host_header):
-                debug_log(f"拒絕來源不受信任的 {request.method} {request.url.path}")
+            if not is_allowed_origin(origin, host_header):
+                debug_log(f"拒絕來源不受信任的 {request.method} {path}")
                 return JSONResponse(
                     status_code=403, content={"error": "Origin not allowed"}
                 )
@@ -358,11 +464,21 @@ def setup_routes(manager: "WebUIManager"):
     @manager.app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket, lang: str = "zh-TW"):
         """WebSocket 端點 - 重構後移除 session_id 依賴"""
-        # 先驗證 Origin，避免惡意網頁從使用者瀏覽器劫持此連線（CSWSH）
-        origin = websocket.headers.get("origin", "")
-        if not is_allowed_origin(
-            origin, manager.host, manager.port, websocket.headers.get("host", "")
+        # accept() 之前依序驗證 Host、token、Origin，避免 DNS rebinding 與
+        # 惡意網頁從使用者瀏覽器劫持此連線（CSWSH）
+        host_header = websocket.headers.get("host", "")
+        if not is_allowed_host(host_header, manager.host, manager.allowed_hosts):
+            debug_log("拒絕 Host 不受信任的 WebSocket 連線")
+            await websocket.close(code=4000, reason="Host not allowed")
+            return
+        if not _token_matches(
+            websocket.cookies.get(token_cookie_name(host_header)), manager.auth_token
         ):
+            debug_log("拒絕沒有有效 token 的 WebSocket 連線")
+            await websocket.close(code=4001, reason="Invalid or missing token")
+            return
+        origin = websocket.headers.get("origin", "")
+        if not is_allowed_origin(origin, host_header):
             debug_log(f"拒絕來源不受信任的 WebSocket 連線: {origin!r}")
             await websocket.close(code=4003, reason="Origin not allowed")
             return

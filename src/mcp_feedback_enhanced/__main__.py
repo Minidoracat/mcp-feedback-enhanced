@@ -215,7 +215,7 @@ def process_feedback(data):
                     and manager.server_thread.is_alive()
                 ):
                     print("✅ Web 服務器啟動成功")
-                    url = f"http://{manager.host}:{manager.port}"
+                    url = manager.get_server_url()
                     print(f"🌐 服務器運行在: {url}")
 
                     # 如果端口有變更，額外提醒

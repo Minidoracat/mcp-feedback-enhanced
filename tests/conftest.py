@@ -17,6 +17,8 @@ import pytest
 # 所以這裡不在模組層匯入 mcp_feedback_enhanced，
 # 讓家目錄在任何測試模組匯入產品程式之前就導走。
 if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
+
     from mcp_feedback_enhanced.web.main import WebUIManager
 
 _REAL_HOME = Path.home()
@@ -114,6 +116,28 @@ def web_ui_manager() -> Generator["WebUIManager", None, None]:
             manager.server.should_exit = True
         if manager.server_thread is not None:
             manager.server_thread.join(timeout=10)
+
+
+@pytest.fixture
+def web_client(web_ui_manager: "WebUIManager") -> "TestClient":
+    """已經用啟動網址換到 token cookie 的 TestClient，Host 是 127.0.0.1:<port>
+
+    WebSocket 要用絕對網址 ws://127.0.0.1:<port>/ws：相對路徑的 Host 是 testserver，
+    也不會帶 cookie。
+    """
+    from fastapi.testclient import TestClient
+
+    client = TestClient(
+        web_ui_manager.app, base_url=f"http://127.0.0.1:{web_ui_manager.port}"
+    )
+    assert client.get(web_ui_manager.get_server_url()).status_code == 200
+    return client
+
+
+@pytest.fixture
+def auth_cookies(web_ui_manager: "WebUIManager") -> dict[str, str]:
+    """給 aiohttp 用的 token cookie：aiohttp 預設不存 IP 主機的 cookie，要明確帶"""
+    return {f"mcp_feedback_token_{web_ui_manager.port}": web_ui_manager.auth_token}
 
 
 @pytest.fixture

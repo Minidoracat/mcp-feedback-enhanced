@@ -10,11 +10,11 @@ timeout=1，使用者還沒來得及看清介面就「操作超時」。
 """
 
 import asyncio
+import functools
 import threading
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 
 from mcp_feedback_enhanced import server
 from mcp_feedback_enhanced.server import (
@@ -265,19 +265,24 @@ class TestWebSocketLifecycleWiring:
     """#162 的接線在 /ws 端點：登記的連線斷開才啟動寬限，重連即取消"""
 
     @pytest.fixture
-    def wired(self, monkeypatch, web_ui_manager, test_project_dir):
+    def wired(self, monkeypatch, web_ui_manager, web_client, test_project_dir):
         monkeypatch.setattr(feedback_session, "CLIENT_DISCONNECT_GRACE_SECONDS", 0.2)
         web_ui_manager.create_session(str(test_project_dir), "摘要")
         session = web_ui_manager.get_current_session()
-        client = TestClient(web_ui_manager.app)
-        origin = {"origin": f"http://{web_ui_manager.host}:{web_ui_manager.port}"}
-        yield session, client, origin
+        base = f"{web_ui_manager.host}:{web_ui_manager.port}"
+        # 絕對網址才帶得到 token cookie
+        connect = functools.partial(
+            web_client.websocket_connect,
+            f"ws://{base}/ws",
+            headers={"origin": f"http://{base}"},
+        )
+        yield session, connect
         session._cleanup_sync()
 
     def test_ws_disconnect_ends_wait_after_grace(self, wired):
-        session, client, origin = wired
+        session, connect = wired
 
-        with client.websocket_connect("/ws", headers=origin) as ws:
+        with connect() as ws:
             ws.receive_json()  # connection_established
 
         assert session.feedback_completed.wait(2), (
@@ -287,11 +292,11 @@ class TestWebSocketLifecycleWiring:
         assert session.status_message == "使用者已關閉回饋介面"
 
     def test_ws_reconnect_within_grace_keeps_waiting(self, wired):
-        session, client, origin = wired
+        session, connect = wired
 
-        with client.websocket_connect("/ws", headers=origin) as ws:
+        with connect() as ws:
             ws.receive_json()
-        with client.websocket_connect("/ws", headers=origin) as ws:
+        with connect() as ws:
             ws.receive_json()
             time.sleep(0.4)
             assert not session.feedback_completed.is_set(), "重連後寬限必須被取消"

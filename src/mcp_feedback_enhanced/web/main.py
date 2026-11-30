@@ -9,6 +9,7 @@ Web UI 主要管理類
 import asyncio
 import concurrent.futures
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -105,6 +106,15 @@ class WebUIManager:
             self.port = PortManager.find_free_port_enhanced(
                 preferred_port=preferred_port, auto_cleanup=auto_cleanup, host=self.host
             )
+        # 每次啟動一個 token，只放在開給瀏覽器的網址，之後靠 HttpOnly cookie 驗證
+        # （GHSA-r627-jm6x-pj5r）。AI 每次呼叫沿用同一個，已開的分頁才能繼續更新
+        self.auth_token = secrets.token_urlsafe(32)
+        # Host 檢查之外另外放行的主機名稱（區網名稱等），逗號分隔、不含埠
+        self.allowed_hosts = frozenset(
+            name.strip().lower()
+            for name in os.getenv("MCP_WEB_ALLOWED_HOSTS", "").split(",")
+            if name.strip()
+        )
         self.app = FastAPI(title="MCP Feedback Enhanced")
 
         # 設置壓縮和緩存中間件
@@ -798,8 +808,14 @@ class WebUIManager:
             return False
 
     def get_server_url(self) -> str:
-        """獲取伺服器 URL"""
-        return f"http://{self.host}:{self.port}"
+        """開給瀏覽器與桌面殼的網址（含 token），不是可以再接路徑的 base URL
+
+        綁萬用位址時改用 loopback：0.0.0.0 在 Windows 連不上，:: 會組出無效網址。
+        """
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.host, self.host)
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self.port}/?token={self.auth_token}"
 
     def cleanup_expired_sessions(self) -> int:
         """清理過期會話"""
@@ -1066,8 +1082,8 @@ async def launch_web_feedback_ui(
     # 檢查是否為桌面模式
     desktop_mode = os.environ.get("MCP_DESKTOP_MODE", "").lower() == "true"
 
-    # 使用根路徑 URL
-    feedback_url = manager.get_server_url()  # 直接使用根路徑
+    # 含 token 的啟動網址；瀏覽器打開後會換成 cookie 並轉回根路徑
+    feedback_url = manager.get_server_url()
 
     if desktop_mode and not await manager.launch_desktop_app(feedback_url):
         # 桌面殼起不來（binary 缺失、被防毒隔離、glibc／Gatekeeper 擋下、隨即退出）：

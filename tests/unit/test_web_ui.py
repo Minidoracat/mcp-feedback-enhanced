@@ -175,44 +175,39 @@ class TestWebUIRoutes:
     """Web UI 路由測試"""
 
     @pytest.mark.asyncio
-    async def test_index_route_no_session(self, web_ui_manager):
+    async def test_index_route_no_session(self, web_client):
         """測試主頁路由（無會話）"""
-        from fastapi.testclient import TestClient
-
-        client = TestClient(web_ui_manager.app)
-        response = client.get("/")
+        response = web_client.get("/")
 
         assert response.status_code == 200
         assert "MCP Feedback Enhanced" in response.text
 
     @pytest.mark.asyncio
-    async def test_index_route_with_session(self, web_ui_manager, test_project_dir):
+    async def test_index_route_with_session(
+        self, web_ui_manager, web_client, test_project_dir
+    ):
         """測試主頁路由（有會話）"""
-        from fastapi.testclient import TestClient
-
         # 創建會話
         web_ui_manager.create_session(
             str(test_project_dir), TestData.SAMPLE_SESSION["summary"]
         )
 
-        client = TestClient(web_ui_manager.app)
-        response = client.get("/")
+        response = web_client.get("/")
 
         assert response.status_code == 200
         assert TestData.SAMPLE_SESSION["summary"] in response.text
 
     @pytest.mark.asyncio
-    async def test_api_current_session(self, web_ui_manager, test_project_dir):
+    async def test_api_current_session(
+        self, web_ui_manager, web_client, test_project_dir
+    ):
         """測試當前會話 API"""
-        from fastapi.testclient import TestClient
-
         # 創建會話
         session_id = web_ui_manager.create_session(
             str(test_project_dir), TestData.SAMPLE_SESSION["summary"]
         )
 
-        client = TestClient(web_ui_manager.app)
-        response = client.get("/api/current-session")
+        response = web_client.get("/api/current-session")
 
         assert response.status_code == 200
         data = response.json()

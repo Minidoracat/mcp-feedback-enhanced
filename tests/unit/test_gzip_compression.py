@@ -282,9 +282,9 @@ class TestGzipLevelFromEnv:
         gzip_options = [
             m.kwargs for m in manager.app.user_middleware if m.cls is GZipMiddleware
         ]
-        response = TestClient(manager.app).get(
-            "/static/css/styles.css", headers={"Accept-Encoding": "gzip"}
-        )
+        response = TestClient(
+            manager.app, base_url=f"http://127.0.0.1:{manager.port}"
+        ).get("/static/css/styles.css", headers={"Accept-Encoding": "gzip"})
         assert response.headers["content-encoding"] == "gzip"
         return gzip_options[0]["compresslevel"], int(response.headers["content-length"])
 

@@ -16,7 +16,7 @@ class TestWebUIIntegration:
     """Web UI 集成測試"""
 
     @pytest.mark.asyncio
-    async def test_web_server_startup_and_routes(self, web_ui_manager):
+    async def test_web_server_startup_and_routes(self, web_ui_manager, auth_cookies):
         """測試 Web 服務器啟動和基本路由"""
         # 啟動服務器
         web_ui_manager.start_server()
@@ -33,7 +33,7 @@ class TestWebUIIntegration:
 
         base_url = f"http://{web_ui_manager.host}:{web_ui_manager.port}"
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(cookies=auth_cookies) as session:
             # 測試主頁
             async with session.get(f"{base_url}/") as response:
                 assert response.status == 200
@@ -46,7 +46,9 @@ class TestWebUIIntegration:
                 assert response.status in [200, 404]
 
     @pytest.mark.asyncio
-    async def test_session_api_integration(self, web_ui_manager, test_project_dir):
+    async def test_session_api_integration(
+        self, web_ui_manager, auth_cookies, test_project_dir
+    ):
         """測試會話 API 集成"""
         import aiohttp
 
@@ -61,7 +63,7 @@ class TestWebUIIntegration:
 
         base_url = f"http://{web_ui_manager.host}:{web_ui_manager.port}"
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(cookies=auth_cookies) as session:
             # 測試當前會話 API
             async with session.get(f"{base_url}/api/current-session") as response:
                 assert response.status == 200
@@ -72,7 +74,9 @@ class TestWebUIIntegration:
                 assert data["summary"] == TestData.SAMPLE_SESSION["summary"]
 
     @pytest.mark.asyncio
-    async def test_websocket_connection(self, web_ui_manager, test_project_dir):
+    async def test_websocket_connection(
+        self, web_ui_manager, auth_cookies, test_project_dir
+    ):
         """測試 WebSocket 連接"""
         import aiohttp
 
@@ -87,7 +91,7 @@ class TestWebUIIntegration:
 
         ws_url = f"ws://{web_ui_manager.host}:{web_ui_manager.port}/ws"
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(cookies=auth_cookies) as session:
             try:
                 async with session.ws_connect(ws_url) as ws:
                     # 應該收到連接確認消息
@@ -192,7 +196,7 @@ class TestWebUIErrorHandling:
     """Web UI 錯誤處理集成測試"""
 
     @pytest.mark.asyncio
-    async def test_no_session_handling(self, web_ui_manager):
+    async def test_no_session_handling(self, web_ui_manager, auth_cookies):
         """測試無會話時的處理"""
         import aiohttp
 
@@ -205,7 +209,7 @@ class TestWebUIErrorHandling:
 
         base_url = f"http://{web_ui_manager.host}:{web_ui_manager.port}"
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(cookies=auth_cookies) as session:
             # 測試主頁應該顯示等待頁面
             async with session.get(f"{base_url}/") as response:
                 assert response.status == 200
@@ -217,7 +221,7 @@ class TestWebUIErrorHandling:
                 assert response.status == 404  # 或其他適當的狀態碼
 
     @pytest.mark.asyncio
-    async def test_websocket_without_session(self, web_ui_manager):
+    async def test_websocket_without_session(self, web_ui_manager, auth_cookies):
         """測試無會話時的 WebSocket 連接"""
         import aiohttp
 
@@ -230,7 +234,7 @@ class TestWebUIErrorHandling:
 
         ws_url = f"ws://{web_ui_manager.host}:{web_ui_manager.port}/ws"
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(cookies=auth_cookies) as session:
             try:
                 async with session.ws_connect(ws_url) as ws:
                     # 連接應該被拒絕或立即關閉
@@ -250,6 +254,41 @@ class TestWebUIErrorHandling:
             except TimeoutError:
                 # 超時也可能是預期的行為
                 assert True
+
+    @pytest.mark.asyncio
+    async def test_real_server_requires_trusted_host_and_token(
+        self, web_ui_manager, test_project_dir
+    ):
+        """GHSA-r627-jm6x-pj5r：真的 uvicorn 上沒 token 回 401、攻擊者 Host 回 400、
+        /ws 在握手就被拒；啟動網址換得到 cookie，之後頁面與 /ws 都能用"""
+        import aiohttp
+
+        web_ui_manager.create_session(str(test_project_dir), "摘要")
+        web_ui_manager.start_server()
+        await asyncio.sleep(3)
+        address = f"{web_ui_manager.host}:{web_ui_manager.port}"
+
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"http://{address}/") as response:
+                assert response.status == 401
+            async with session.get(
+                f"http://{address}/static/css/styles.css",
+                headers={"Host": f"rebind.attacker.example:{web_ui_manager.port}"},
+            ) as response:
+                assert response.status == 400
+            with pytest.raises(aiohttp.WSServerHandshakeError) as exc_info:
+                await session.ws_connect(f"ws://{address}/ws")
+            assert exc_info.value.status == 403
+
+        # 預設 cookie jar 不收 IP 主機的 cookie；瀏覽器會收
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as session:
+            async with session.get(web_ui_manager.get_server_url()) as response:
+                assert response.status == 200
+                assert str(response.url) == f"http://{address}/"
+            async with session.ws_connect(f"ws://{address}/ws") as ws:
+                message = await asyncio.wait_for(ws.receive_json(), timeout=5)
+                assert message["type"] == "connection_established"
 
 
 class TestWebUIPerformance:
