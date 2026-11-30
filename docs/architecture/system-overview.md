@@ -9,7 +9,7 @@ MCP Feedback Enhanced 採用**單一活躍會話 + 持久化 Web UI**的創新�
 - **Web UI 加桌面模式**：介面一律由 FastAPI 提供的 Web 頁面呈現；預設用瀏覽器開啟，`MCP_DESKTOP_MODE=true` 時改用 Tauri 打包的桌面殼載入同一個頁面，桌面殼啟動失敗時自動改回瀏覽器
 - **四層架構設計**：清晰的層次分離，便於維護和擴充
 - **環境適應**：WSL 中改用 Windows 瀏覽器開啟介面；SSH 等遠端環境只偵測並寫進除錯日誌，需自行設定埠轉發
-- **單一活躍會話**：同一時間只有一個 `current_session`，每次 AI 呼叫建立新會話並取代它；舊會話留在 `sessions` 字典直到被清理
+- **單一活躍會話**：同一時間只有一個 `current_session`，每次 AI 呼叫建立新會話並取代它；舊會話留在 `sessions` 字典直到被清理。同一行程同時收到多個呼叫時，後到的排隊，等前一個送出回饋、逾時或關閉介面後才建立會話（#142）
 - **模組化設計**：每層職責明確，支援獨立開發和測試
 
 ### 技術棧概覽
@@ -201,6 +201,7 @@ stateDiagram-v2
 
     note right of ActiveSession
         同一時間只有一個 current_session
+        前一個還在等回饋時，再次呼叫先排隊
         舊會話留在 sessions 直到被清理
     end note
 ```
@@ -255,7 +256,7 @@ self.current_session: WebFeedbackSession | None = None
 self.sessions: dict[str, WebFeedbackSession] = {}  # 保留用於向後兼容
 ```
 
-`current_session` 是唯一的活躍會話。每次 AI 呼叫都由 `create_session()` 建立新會話並取代它；舊會話留在 `sessions`，供 `/api/all-sessions` 查詢，直到被過期清理或記憶體壓力清理移除。
+`current_session` 是唯一的活躍會話。每次 AI 呼叫輪到時，由 `create_session()` 建立新會話並取代它；舊會話留在 `sessions`，供 `/api/all-sessions` 查詢，直到被過期清理或記憶體壓力清理移除。排隊在 `launch_web_feedback_ui()` 用 `WebUIManager.feedback_lock` 完成，`create_session()` 本身不排隊。
 
 **會話生命週期管理**：
 - 每次呼叫建立新會話；舊會話若已提交回饋，推進為已完成

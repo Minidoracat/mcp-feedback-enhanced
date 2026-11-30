@@ -45,6 +45,7 @@ from .utils.error_handler import ErrorHandler, ErrorType
 # 導入資源管理器
 from .utils.resource_manager import create_temp_file
 from .web import launch_web_feedback_ui as web_launch
+from .web.main import FeedbackUIBusyError
 from .web.utils.browser import is_wsl_environment
 
 
@@ -442,6 +443,23 @@ def no_response_text(reason: str) -> str:
     )
 
 
+def ui_busy_text(reason: str) -> str:
+    """排隊等不到回饋介面時回給 AI 的文字（#142）
+
+    這次的摘要沒有顯示給使用者，不能說使用者已離開；也不能叫 AI 重試：
+    前一個請求最長能等 MAX_FEEDBACK_TIMEOUT 秒，重試只會一再排隊。
+    """
+    return (
+        f"回饋介面忙碌（{reason}），這次的摘要沒有顯示給使用者。\n"
+        "請直接結束本次任務並輸出最終總結，告訴使用者回饋介面當時在處理另一個對話；"
+        "不要再次呼叫 interactive_feedback，等使用者在對話中回覆再繼續。\n"
+        f"(Feedback UI busy: {reason}. This request was never shown to the user. "
+        "Finish the task now, tell the user the feedback UI was busy with another "
+        "conversation, and do NOT call interactive_feedback again; wait for the user "
+        "to reply in chat.)"
+    )
+
+
 # ===== MCP 工具定義 =====
 @mcp.tool()
 async def interactive_feedback(
@@ -464,9 +482,9 @@ async def interactive_feedback(
 
     USAGE RULES:
     1. During any process, task, or conversation, whether asking, replying, or completing phased tasks, you must call this tool to ask for feedback.
-    2. Unless receiving termination instructions, or this tool returns a "no user response" result, all steps must repeatedly call this tool.
+    2. Unless receiving termination instructions, or this tool returns a "no user response" or "feedback UI busy" result, all steps must repeatedly call this tool.
     3. Whenever user feedback is received, if the feedback content is not empty, you must call this tool again and adjust behavior based on the feedback content.
-    4. You can stop calling this tool, and the process is considered complete, when the user explicitly indicates "end" or "no more interaction needed", or when this tool returns a "no user response" result (the wait timed out or the user closed the feedback UI) — in that case finish the task and do NOT call this tool again.
+    4. You can stop calling this tool, and the process is considered complete, when the user explicitly indicates "end" or "no more interaction needed", or when this tool returns a "no user response" result (the wait timed out or the user closed the feedback UI) or a "feedback UI busy" result (another conversation held the feedback UI the whole time) — in that case finish the task and do NOT call this tool again.
     5. You should summarize what have done, and provide project directory through args to let user know what you have done to provide feedback for next step.
 
     Args:
@@ -499,6 +517,10 @@ async def interactive_feedback(
             result = await launch_web_feedback_ui(
                 project_directory, summary, effective_timeout
             )
+        except FeedbackUIBusyError as e:
+            # 必須排在 TimeoutError 前面：它是子類別，而這次使用者根本沒看到摘要
+            debug_log(f"回饋介面忙碌: {e}")
+            return [TextContent(type="text", text=ui_busy_text(str(e)))]
         except TimeoutError as e:
             # 等待逾時或使用者關閉了介面：不是錯誤，是「沒有回饋」的正常結果。
             # 只包住等待本身——之後的存檔／圖片處理若拋 TimeoutError（OSError

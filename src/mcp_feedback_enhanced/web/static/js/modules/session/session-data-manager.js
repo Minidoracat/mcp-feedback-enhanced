@@ -354,7 +354,8 @@
             headers: {
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify(userMessage)
+            // 帶上會話 ID：送出後伺服器可能已換成排隊的下一個會話（#142）
+            body: JSON.stringify(Object.assign({ session_id: this.currentSession.session_id }, userMessage))
         })
         .then(function(response) {
             if (response.ok) {

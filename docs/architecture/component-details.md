@@ -120,7 +120,7 @@ async def interactive_feedback(
 ) -> list[TextContent | ImageContent]:
     # 1. 環境偵測（is_remote_environment／is_wsl_environment，只寫 debug log）
     # 2. 專案目錄不存在時改用目前工作目錄；timeout 經 resolve_feedback_timeout() 鉗制
-    # 3. launch_web_feedback_ui()：建立會話、啟動 Web 服務、開啟介面並等待回饋
+    # 3. launch_web_feedback_ui()：前一個呼叫還在等回饋就排隊（#142），輪到後建立會話、啟動 Web 服務、開啟介面並等待回饋
     # 4. save_feedback_to_file() 把回饋存成臨時 JSON
     # 5. 以 create_feedback_text() 與 process_images() 組成回傳內容
 ```
@@ -144,7 +144,9 @@ async def interactive_feedback(
 flowchart TD
     START[AI 助手呼叫] --> VALIDATE[整理參數<br/>目錄不存在改用 cwd<br/>timeout 鉗制在 60 到 86400 秒]
     VALIDATE --> MANAGER[get_web_ui_manager]
-    MANAGER --> SESSION[create_session<br/>建立新會話]
+    MANAGER --> QUEUE{feedback_lock<br/>前一個呼叫還在等?}
+    QUEUE -->|輪到| SESSION[create_session<br/>建立新會話]
+    QUEUE -->|排到只剩 30 秒| BUSY[回傳回饋介面忙碌<br/>請 AI 結束任務]
     SESSION --> LAUNCH[伺服器未啟動時 start_server]
     LAUNCH --> MODE{桌面模式?}
     MODE -->|是| DESKTOP[launch_desktop_app]
@@ -158,10 +160,12 @@ flowchart TD
     SAVE --> PROCESS[create_feedback_text<br/>process_images]
     PROCESS --> RETURN[回傳結果給 AI]
     NORESP --> RETURN
+    BUSY --> RETURN
 
     style START fill:#e3f2fd
     style RETURN fill:#e8f5e8
     style NORESP fill:#fff3e0
+    style BUSY fill:#fff3e0
 ```
 
 **參數說明**：
@@ -179,6 +183,9 @@ flowchart TD
 
 # 使用者未回應（逾時或關閉介面）
 [TextContent(type="text", text="使用者未回應（...）。請視為使用者已離開...")]  # no_response_text()
+
+# 回饋介面忙碌（排隊等不到，這次的摘要沒有顯示給使用者）
+[TextContent(type="text", text="回饋介面忙碌（...），這次的摘要沒有顯示給使用者...")]  # ui_busy_text()
 
 # 錯誤回傳
 [TextContent(type="text", text=ErrorHandler.format_user_error(e, include_technical=False))]
@@ -267,7 +274,7 @@ def get_web_ui_manager() -> WebUIManager:
 ```
 
 **核心職責**：
-- **會話管理**: 單一活躍會話的建立、更新、清理
+- **會話管理**: 單一活躍會話的建立、更新、清理；`feedback_lock` 讓同時到達的回饋請求排隊，一次只服務一個（#142）
 - **伺服器控制**: 在背景執行緒啟動 uvicorn（`start_server`），以及停止服務（`stop`）
 - **瀏覽器控制**: 智慧開啟瀏覽器，避免重複視窗
 - **資源管理**: 自動清理過期資源和錯誤處理
@@ -375,7 +382,7 @@ class WebFeedbackSession:
         """單向推進狀態，終態回傳 False"""
 ```
 
-AI 每次呼叫都由 `WebUIManager.create_session()` 建立新會話，不會更新既有會話。
+AI 每次呼叫輪到時都由 `WebUIManager.create_session()` 建立新會話，不會更新既有會話；前一個呼叫還在等回饋時，後到的呼叫先在 `launch_web_feedback_ui()` 排隊。
 
 **狀態枚舉**：
 ```python

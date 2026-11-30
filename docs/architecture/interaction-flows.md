@@ -31,7 +31,7 @@ sequenceDiagram
     MCP->>MCP: 環境偵測（結果只寫進除錯日誌）
     MCP->>+WM: launch_web_feedback_ui()
 
-    Note over WM: 會話建立
+    Note over WM: 取得 feedback_lock（前一個呼叫還在等回饋就排隊）
     WM->>WM: create_session()
 
     WM->>+FastAPI: 啟動 Web 伺服器（尚未啟動時）
@@ -115,7 +115,9 @@ flowchart TD
     START[AI 呼叫 interactive_feedback] --> VALIDATE[timeout 鉗制到 60-86400 秒]
     VALIDATE --> ENV[環境偵測<br/>只寫除錯日誌]
     ENV --> MANAGER[取得 WebUIManager<br/>單例實例，首次建立時決定埠]
-    MANAGER --> CREATE[create_session<br/>每次呼叫都建立新會話]
+    MANAGER --> LOCK{feedback_lock<br/>前一個呼叫還在等?}
+    LOCK -->|輪到| CREATE[create_session<br/>每次呼叫都建立新會話]
+    LOCK -->|排到只剩 30 秒| BUSY[回傳「回饋介面忙碌」<br/>要 AI 結束任務]
 
     CREATE --> SERVER[啟動 FastAPI 伺服器<br/>尚未啟動時]
     SERVER --> MODE{桌面模式?}
@@ -156,7 +158,11 @@ flowchart TD
 - 開啟瀏覽器（`smart_browser_open()`）：桌面模式不開；WSL 依序試 `cmd.exe /c start`、`powershell.exe Start-Process`、`wslview`；其他環境用 Python 的 `webbrowser.open`。`WebUIManager.open_browser()` 不論成功與否都在 stderr 印出含 token 的網址（成功「已開啟瀏覽器：…」，失敗「無法自動開啟瀏覽器，請手動開啟：…」），開不了時請使用者手動開啟。
 
 #### 2.2 智慧會話管理
-`WebUIManager.create_session(project_directory, summary)` 每次呼叫都建立新的 `WebFeedbackSession` 並設為目前會話：
+`launch_web_feedback_ui()` 先取得 `WebUIManager.feedback_lock`：前一個呼叫還在等回饋時，後到的呼叫排隊，等它送出、逾時或關閉介面（斷線寬限到期）才繼續（#142）。排隊的時間從這次的 `timeout` 扣掉；排到只剩 `QUEUE_RESERVE_SECONDS`（30 秒）仍未輪到時拋出 `FeedbackUIBusyError`，`interactive_feedback` 回傳「回饋介面忙碌」的文字，要 AI 結束任務、不要再次呼叫。客戶端取消排隊中的呼叫時，它直接離開隊伍，不建立會話。
+
+排隊時頁面只顯示正在等回饋的那個請求，沒有排隊提示。A 送出回饋時 B 沿用同一個頁面；A 逾時或介面被關閉時，舊連線已清掉，B 另開頁面。如果 IDE 停止某次呼叫時沒有通知伺服器（沒送 `notifications/cancelled`），這個請求會繼續佔住頁面到逾時，之後的呼叫都排在它後面；在頁面上送出任何內容，或關掉頁面等斷線寬限（75 秒）到期，就會換到下一個請求。伺服器分不出「同一個對話再呼叫一次」和「另一個對話的呼叫」，所以不自動取代。
+
+輪到後，`WebUIManager.create_session(project_directory, summary)` 建立新的 `WebFeedbackSession` 並設為目前會話（`create_session()` 本身不排隊）：
 - 舊會話若是「已提交」，推進為「已完成」，並留在 `sessions` 字典供 `/api/all-sessions` 查詢
 - 舊會話有 WebSocket 連線時，把連線直接轉給新會話，之後由 `smart_open_browser()` 送出 `session_updated`
 - 沒有舊連線時設定 `_pending_session_update`，等新 WebSocket 連線建立時送出 `session_updated`
@@ -271,7 +277,8 @@ result = await interactive_feedback(
 #### 2. 智慧會話切換
 ```mermaid
 flowchart TD
-    CALL[AI 再次呼叫] --> CREATE[create_session<br/>建立新會話]
+    CALL[AI 再次呼叫] --> WAIT[取得 feedback_lock<br/>前一個還在等就排隊]
+    WAIT --> CREATE[create_session<br/>建立新會話]
     CREATE --> OLD{舊會話有 WebSocket?}
     OLD -->|是| TRANSFER[把連線轉給新會話]
     OLD -->|否| PENDING[標記待送的會話更新]
@@ -588,7 +595,7 @@ stateDiagram-v2
 - 收到回饋：回傳 `{"interactive_feedback", "images", "settings"}`
 - 逾時、使用者設定的會話逾時到期、或斷線寬限到期（視為關閉介面）：清理資源後拋出 `TimeoutError`
 
-`interactive_feedback` 接到 `TimeoutError` 時不當成錯誤，回傳「使用者未回應」的文字，要求 AI 結束任務、不要再次呼叫本工具。
+`interactive_feedback` 接到 `TimeoutError` 時不當成錯誤，回傳「使用者未回應」的文字，要求 AI 結束任務、不要再次呼叫本工具。排隊等不到介面時拋出的 `FeedbackUIBusyError` 是 `TimeoutError` 的子類別，先被接住，回傳「回饋介面忙碌」的文字：這次的摘要沒有顯示給使用者，所以不說使用者已離開，但一樣要求 AI 結束任務、不要再次呼叫。
 
 ## 🎯 效能優化
 

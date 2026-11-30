@@ -427,11 +427,16 @@ def setup_routes(manager: "WebUIManager"):
 
     @manager.app.post("/api/add-user-message")
     async def add_user_message(request: Request):
-        """添加用戶消息到當前會話"""
+        """添加用戶消息到前端指定的會話，沒指定時用當前會話"""
 
         try:
             data = await request.json()
-            current_session = manager.get_current_session()
+            # 前一個會話送出後，排隊的下一個會話馬上變成當前會話；這則訊息若晚到，
+            # 要記回前端當時顯示的那個會話（#142）
+            current_session = (
+                manager.get_session(data.get("session_id"))
+                or manager.get_current_session()
+            )
 
             if not current_session:
                 return JSONResponse(

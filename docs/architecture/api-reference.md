@@ -31,6 +31,7 @@ async def interactive_feedback(
 MCP 內容列表：
 - 有回饋時：第一項是彙整文字回饋與圖片資訊的 `TextContent`，之後每張圖片一個 `ImageContent`
 - 等待逾時或使用者關閉介面：一個 `TextContent`，說明使用者未回應並要求 AI 結束任務、不要再呼叫本工具
+- 同一個伺服器的另一個呼叫一直佔用回饋介面，排到只剩 30 秒仍未輪到：一個 `TextContent`，說明回饋介面忙碌、這次的摘要沒有顯示給使用者，並要求 AI 結束任務、不要再呼叫本工具
 - 使用者送出空白回饋：`TextContent("使用者未提供任何回饋內容。")`
 
 #### 使用範例
@@ -162,7 +163,7 @@ def get_system_info() -> str
 | 方法 | 路徑 | 用途 |
 |------|------|------|
 | GET | `/api/all-sessions` | 目前行程中所有會話的即時狀態（`{"sessions": [...]}`，含 `user_messages`） |
-| POST | `/api/add-user-message` | 把一則使用者訊息記錄加到目前會話 |
+| POST | `/api/add-user-message` | 把一則使用者訊息記錄加到 `session_id` 指定的會話；沒帶或找不到時加到目前會話 |
 | GET | `/api/load-settings` | 讀取 `~/.config/mcp-feedback-enhanced/ui_settings.json`，不存在時回 `{}` |
 | POST | `/api/save-settings` | 以請求內容覆寫 `ui_settings.json` |
 | POST | `/api/clear-settings` | 刪除 `ui_settings.json` |
@@ -288,7 +289,7 @@ ws://127.0.0.1:{port}/ws
 def create_session(self, project_directory: str, summary: str) -> str
 ```
 
-建立新的回饋會話並設為目前會話，回傳 `session_id`。
+建立新的回饋會話並設為目前會話，回傳 `session_id`。本身不排隊；`interactive_feedback` 經 `launch_web_feedback_ui()` 呼叫時，前一個呼叫還在等回饋就先排隊（`feedback_lock`）。
 
 #### smart_open_browser()
 ```python

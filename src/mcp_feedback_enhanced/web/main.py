@@ -38,6 +38,17 @@ from .utils.compression_config import get_compression_manager
 from .utils.port_manager import PortManager
 
 
+# 排隊輪到時至少留給使用者讀摘要、作答的秒數（#142）
+QUEUE_RESERVE_SECONDS = 30
+
+
+class FeedbackUIBusyError(TimeoutError):
+    """排隊等不到回饋介面，這次的摘要從沒顯示給使用者（#142）
+
+    繼承 TimeoutError：萬一漏接，會落到「沒有回饋」的結束指令，不會變成建議重試的一般錯誤。
+    """
+
+
 class WebUIManager:
     """Web UI 管理器 - 重構為單一活躍會話模式"""
 
@@ -131,6 +142,8 @@ class WebUIManager:
         # 重構：使用單一活躍會話而非會話字典
         self.current_session: WebFeedbackSession | None = None
         self.sessions: dict[str, WebFeedbackSession] = {}  # 保留用於向後兼容
+        # 同一時間只服務一個回饋請求，後到的呼叫排隊（#142）
+        self.feedback_lock = asyncio.Lock()
 
         # 會話更新通知標記
         self._pending_session_update = False
@@ -1062,8 +1075,38 @@ def get_web_ui_manager() -> WebUIManager:
 async def launch_web_feedback_ui(
     project_directory: str, summary: str, timeout: int = 600
 ) -> dict:
+    """啟動 Web 回饋介面並等待用戶回饋
+
+    前一個呼叫還在等回饋時，後到的呼叫排隊，等它送出、逾時或關閉介面後才建立
+    會話，不搶走它的頁面（#142）。排隊的時間從 timeout 扣掉。
+
+    Raises:
+        FeedbackUIBusyError: 排到只剩 QUEUE_RESERVE_SECONDS 仍未輪到
+        TimeoutError: 使用者沒有回饋（逾時或關閉介面）
     """
-    啟動 Web 回饋介面並等待用戶回饋 - 重構為使用根路徑
+    manager = get_web_ui_manager()
+
+    queued_at = time.monotonic()
+    try:
+        async with asyncio.timeout(max(timeout - QUEUE_RESERVE_SECONDS, 0)):
+            await manager.feedback_lock.acquire()
+    except TimeoutError:
+        raise FeedbackUIBusyError(
+            f"另一個對話的回饋請求佔用介面，排隊 {int(time.monotonic() - queued_at)} 秒仍未輪到"
+        ) from None
+
+    try:
+        remaining = timeout - int(time.monotonic() - queued_at)
+        return await _show_and_wait_for_feedback(project_directory, summary, remaining)
+    finally:
+        manager.feedback_lock.release()
+
+
+async def _show_and_wait_for_feedback(
+    project_directory: str, summary: str, timeout: int
+) -> dict:
+    """
+    建立會話、開啟介面並等待回饋；呼叫端必須持有 manager.feedback_lock
 
     Args:
         project_directory: 專案目錄路徑
