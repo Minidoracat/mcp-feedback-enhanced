@@ -73,6 +73,16 @@ TEMP_DIR = Path.home() / ".cache" / "interactive-feedback-mcp-web"
 # （1+2+4+8+16 秒 + jitter，再 31-36 秒）會超過寬限，那種情況視同斷線收尾。
 CLIENT_DISCONNECT_GRACE_SECONDS = 75
 
+
+class FeedbackWaitExpiredError(TimeoutError):
+    """等滿本輪等待視窗仍沒有回饋（自然到期）
+
+    與其他 TimeoutError 區分：使用者關閉介面（#162）、使用者設定的會話逾時，
+    wait_for_feedback() 也會丟 TimeoutError，但那些不是「還在等」，
+    MCP_FEEDBACK_RENEW_ON_EXPIRY 只能對自然到期請 AI 續期。
+    """
+
+
 # 訊息代碼現在從統一的常量文件導入
 # 使用 get_message_code 函數來獲取訊息代碼
 
@@ -500,7 +510,7 @@ class WebFeedbackSession:
                 f"會話 {self.session_id} 在 {actual_timeout} 秒後超時，開始清理資源..."
             )
             await self._cleanup_resources_on_timeout()
-            raise TimeoutError(
+            raise FeedbackWaitExpiredError(
                 f"等待使用者回饋逾時（{actual_timeout}秒），介面已自動關閉"
             )
 

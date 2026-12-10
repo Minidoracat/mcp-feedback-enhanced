@@ -20,6 +20,11 @@ from mcp_feedback_enhanced.server import (
     progress_heartbeat,
     resolve_feedback_timeout,
 )
+from mcp_feedback_enhanced.web.models import (
+    FeedbackWaitExpiredError,
+    WebFeedbackSession,
+    feedback_session,
+)
 
 
 CURSOR_TOOL_CALL_HARD_LIMIT = 3600
@@ -126,21 +131,59 @@ class TestProgressHeartbeat:
     async def test_never_exceeds_total_ticks(self, fast_heartbeat):
         """心跳次數不得超過 timeout / 間隔"""
         ctx = FakeCtx()
-        async with progress_heartbeat(ctx, 0.055):  # 5.5 次 -> 5
+        async with progress_heartbeat(ctx, 0.055):  # 最多 5 次
             await asyncio.sleep(0.3)
 
-        assert len(ctx.calls) == 5
+        assert 3 <= len(ctx.calls) <= 5
 
     @pytest.mark.asyncio
     async def test_capped_by_heartbeat_max_seconds(self, monkeypatch):
         """timeout 再長，心跳也只送到 HEARTBEAT_MAX_SECONDS"""
         monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.02)
-        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.07)  # 3.5 次 -> 3
+        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.07)  # 最多 3 次
         ctx = FakeCtx()
         async with progress_heartbeat(ctx, 86400):
             await asyncio.sleep(0.3)
 
-        assert len(ctx.calls) == 3
+        assert 2 <= len(ctx.calls) <= 3
+
+    @pytest.mark.asyncio
+    async def test_interval_larger_than_window_sends_nothing(self, monkeypatch):
+        """間隔大於整個視窗時一次都不送（不得強制排一次超過截止時間的心跳）"""
+        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.2)
+        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.05)
+        ctx = FakeCtx()
+        async with progress_heartbeat(ctx, 86400):
+            await asyncio.sleep(0.4)
+
+        assert ctx.calls == []
+
+    @pytest.mark.asyncio
+    async def test_interval_larger_than_timeout_sends_nothing(self, monkeypatch):
+        """間隔大於 timeout 時同樣一次都不送"""
+        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.2)
+        ctx = FakeCtx()
+        async with progress_heartbeat(ctx, 0.05):
+            await asyncio.sleep(0.4)
+
+        assert ctx.calls == []
+
+    @pytest.mark.asyncio
+    async def test_slow_send_does_not_extend_past_deadline(self, monkeypatch):
+        """送出本身很慢時，下一次心跳會超過截止時間就不送"""
+        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.02)
+        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.07)
+
+        class SlowCtx(FakeCtx):
+            async def report_progress(self, progress, total=None, message=None):
+                await asyncio.sleep(0.05)
+                await super().report_progress(progress, total, message)
+
+        ctx = SlowCtx()
+        async with progress_heartbeat(ctx, 86400):
+            await asyncio.sleep(0.4)
+
+        assert len(ctx.calls) == 1, "第一次送出佔掉了視窗，不得再排下一次"
 
     @pytest.mark.asyncio
     async def test_stops_after_exit(self, fast_heartbeat):
@@ -185,14 +228,16 @@ class TestProgressHeartbeat:
 
 
 class TestRenewOnExpiry:
+    """只有「自然到期」才續期；關閉介面等其他 TimeoutError 一律是「使用者已離開」"""
+
     @staticmethod
-    def _patch_clock(monkeypatch, elapsed: float):
+    def _patch_launch(monkeypatch, exc: BaseException, elapsed: float = 0.0):
         clock = [0.0]
         monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
         async def fake_launch(*_args):
             clock[0] += elapsed
-            raise TimeoutError("等待使用者回饋逾時，介面已自動關閉")
+            raise exc
 
         monkeypatch.setattr(server, "launch_web_feedback_ui", fake_launch)
 
@@ -200,7 +245,7 @@ class TestRenewOnExpiry:
     async def test_disabled_by_default_keeps_stop_instruction(self, monkeypatch):
         """預設行為不變（#125）：到期仍叫 AI 結束"""
         monkeypatch.setattr(server, "RENEW_ON_EXPIRY", False)
-        self._patch_clock(monkeypatch, elapsed=600)
+        self._patch_launch(monkeypatch, FeedbackWaitExpiredError("逾時"), elapsed=600)
 
         result = await _tool_fn()(project_directory=".", summary="摘要", timeout=600)
 
@@ -209,9 +254,9 @@ class TestRenewOnExpiry:
         assert "請立即再次呼叫" not in text
 
     @pytest.mark.asyncio
-    async def test_enabled_full_window_asks_ai_to_call_again(self, monkeypatch):
+    async def test_enabled_natural_expiry_asks_ai_to_call_again(self, monkeypatch):
         monkeypatch.setattr(server, "RENEW_ON_EXPIRY", True)
-        self._patch_clock(monkeypatch, elapsed=600)
+        self._patch_launch(monkeypatch, FeedbackWaitExpiredError("逾時"), elapsed=600)
 
         result = await _tool_fn()(project_directory=".", summary="摘要", timeout=600)
 
@@ -221,13 +266,48 @@ class TestRenewOnExpiry:
         assert "不要再次呼叫" not in text
 
     @pytest.mark.asyncio
-    async def test_enabled_early_end_still_means_user_left(self, monkeypatch):
-        """使用者提早關閉介面不是到期，不續期"""
+    @pytest.mark.parametrize("elapsed", [20, 515, 590, 600])
+    async def test_enabled_ui_closed_never_renews(self, monkeypatch, elapsed):
+        """關閉介面（#162）不論落在視窗的哪個時間點都不續期；
+
+        例：timeout=600、第 515 秒關頁，75 秒斷線計時約第 590 秒記成「已關閉介面」，
+        落在最後 15 秒內。這個結果仍必須是 #125 的「使用者已離開」。
+        """
         monkeypatch.setattr(server, "RENEW_ON_EXPIRY", True)
-        self._patch_clock(monkeypatch, elapsed=20)
+        self._patch_launch(
+            monkeypatch, TimeoutError("使用者已關閉回饋介面"), elapsed=elapsed
+        )
 
         result = await _tool_fn()(project_directory=".", summary="摘要", timeout=600)
 
         text = result[0].text
         assert "不要再次呼叫 interactive_feedback" in text
         assert "請立即再次呼叫" not in text
+
+
+class TestSessionDistinguishesExpiryFromClose:
+    """wait_for_feedback：自然到期丟 FeedbackWaitExpiredError，關閉介面丟一般 TimeoutError"""
+
+    @pytest.mark.asyncio
+    async def test_natural_timeout_raises_expired_error(self, test_project_dir):
+        session = WebFeedbackSession("t-expired", str(test_project_dir), "摘要")
+        try:
+            with pytest.raises(FeedbackWaitExpiredError):
+                await session.wait_for_feedback(timeout=2)
+        finally:
+            session._cleanup_sync()
+
+    @pytest.mark.asyncio
+    async def test_ui_closed_raises_plain_timeout_error(
+        self, monkeypatch, test_project_dir
+    ):
+        monkeypatch.setattr(feedback_session, "CLIENT_DISCONNECT_GRACE_SECONDS", 0.2)
+        session = WebFeedbackSession("t-closed", str(test_project_dir), "摘要")
+        try:
+            session.on_client_disconnected()
+            with pytest.raises(TimeoutError, match="使用者已關閉回饋介面") as info:
+                await session.wait_for_feedback(timeout=60)
+        finally:
+            session._cleanup_sync()
+
+        assert not isinstance(info.value, FeedbackWaitExpiredError)

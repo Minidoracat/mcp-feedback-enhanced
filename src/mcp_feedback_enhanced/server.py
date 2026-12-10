@@ -50,6 +50,7 @@ from .utils.error_handler import ErrorHandler, ErrorType
 from .utils.resource_manager import create_temp_file
 from .web import launch_web_feedback_ui as web_launch
 from .web.main import FeedbackUIBusyError
+from .web.models import FeedbackWaitExpiredError
 from .web.utils.browser import is_wsl_environment
 
 
@@ -161,8 +162,6 @@ RENEW_ON_EXPIRY = os.getenv("MCP_FEEDBACK_RENEW_ON_EXPIRY", "").lower() in (
     "yes",
     "on",
 )
-# 判定「等滿了本輪視窗」的容差：會話比呼叫端的 timeout 早 1~5 秒結束
-WAIT_EXPIRED_TOLERANCE_SECONDS = 15
 
 
 # 初始化 MCP 服務器
@@ -509,9 +508,10 @@ async def progress_heartbeat(
     """等待回饋期間定時送出 MCP 進度通知
 
     有些客戶端（Cursor）對沒有進度的工具呼叫有 idle timeout，收到進度通知才會重置。
-    心跳只在本次呼叫的有效期內送出：次數不超過 min(timeout, HEARTBEAT_MAX_SECONDS)
-    / 間隔；呼叫結束、被取消或送出失敗時立即停止，避免對已作廢的 progressToken
-    送通知（Cursor 會因此把整個 MCP 連線標成 error）。
+    心跳只在本次呼叫的有效期內送出：以 time.monotonic() 算出截止時間
+    （min(timeout, HEARTBEAT_MAX_SECONDS)），下一次心跳會超過截止時間就不送；
+    間隔大於整個視窗時一次都不送。呼叫結束、被取消或送出失敗時立即停止，
+    避免對已作廢的 progressToken 送通知（Cursor 會因此把整個 MCP 連線標成 error）。
     沒有 progressToken 的客戶端，report_progress 不會送出任何東西。
     """
     interval = HEARTBEAT_INTERVAL_SECONDS
@@ -519,15 +519,20 @@ async def progress_heartbeat(
         yield
         return
 
-    total_ticks = max(int(min(total_seconds, HEARTBEAT_MAX_SECONDS) // interval), 1)
+    window = min(total_seconds, HEARTBEAT_MAX_SECONDS)
+    deadline = time.monotonic() + window
+    total_ticks = int(window // interval)
 
     async def _beat() -> None:
         tick = 0
         try:
-            while tick < total_ticks:
+            # 以截止時間為準，而不是只數次數：送出本身的延遲也會被算進去
+            while time.monotonic() + interval <= deadline:
                 await asyncio.sleep(interval)
+                if time.monotonic() > deadline:
+                    break
                 tick += 1
-                await ctx.report_progress(progress=tick, total=total_ticks)
+                await ctx.report_progress(progress=tick, total=max(total_ticks, tick))
                 debug_log(f"心跳進度通知已送出 ({tick}/{total_ticks})")
         except asyncio.CancelledError:
             raise
@@ -632,11 +637,10 @@ async def interactive_feedback(
             # ETIMEDOUT 亦屬此類），是真的錯誤，不能把已取得的回饋說成沒回應。
             waited = int(time.monotonic() - started_at)
             debug_log(f"未取得使用者回饋（已等待 {waited} 秒）: {e}")
-            # 啟用 MCP_FEEDBACK_RENEW_ON_EXPIRY 時，等滿本輪視窗才算到期：請 AI 續期；
-            # 提早結束（例如使用者關閉了介面）仍是「使用者已離開」。
-            if RENEW_ON_EXPIRY and waited >= (
-                effective_timeout - WAIT_EXPIRED_TOLERANCE_SECONDS
-            ):
+            # 啟用 MCP_FEEDBACK_RENEW_ON_EXPIRY 時，只有「自然到期」才請 AI 續期；
+            # 使用者關閉介面（#162）、使用者設定的會話逾時等其他 TimeoutError
+            # 不論落在視窗的哪個時間點，都仍是「使用者已離開」。
+            if RENEW_ON_EXPIRY and isinstance(e, FeedbackWaitExpiredError):
                 return [TextContent(type="text", text=wait_renew_text(waited))]
             return [TextContent(type="text", text=no_response_text(str(e)))]
 
