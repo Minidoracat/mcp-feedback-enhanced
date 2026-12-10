@@ -415,14 +415,14 @@
     };
 
     /**
-     * 安全地渲染 Markdown 內容
+     * 安全地渲染 Markdown 內容；Markdown 庫未載入或渲染失敗時回傳 null，由呼叫端改用純文字
      */
     UIManager.prototype.renderMarkdownSafely = function(content) {
         try {
             // 檢查 marked 和 DOMPurify 是否可用
             if (typeof window.marked === 'undefined' || typeof window.DOMPurify === 'undefined') {
                 console.warn('⚠️ Markdown 庫未載入，使用純文字顯示');
-                return this.escapeHtml(content);
+                return null;
             }
 
             // 使用 marked 解析 Markdown
@@ -438,7 +438,7 @@
             return cleanHtml;
         } catch (error) {
             console.error('❌ Markdown 渲染失敗:', error);
-            return this.escapeHtml(content);
+            return null;
         }
     };
 
@@ -459,13 +459,16 @@
         console.log('📝 marked 可用:', typeof window.marked !== 'undefined');
         console.log('📝 DOMPurify 可用:', typeof window.DOMPurify !== 'undefined');
 
-        // 渲染 Markdown 內容
-        const renderedContent = this.renderMarkdownSafely(summary);
+        // 渲染 Markdown 內容；失敗時退回純文字，並保留換行（.markdown-rendered 的 CSS 在 feedback.html）
+        const markdownHtml = this.renderMarkdownSafely(summary);
+        const isMarkdown = markdownHtml !== null;
+        const renderedContent = isMarkdown ? markdownHtml : this.escapeHtml(summary);
         console.log('📝 渲染後內容長度:', renderedContent ? renderedContent.length : 'undefined');
 
         const summaryContent = Utils.safeQuerySelector('#summaryContent');
         if (summaryContent) {
             summaryContent.innerHTML = renderedContent;
+            summaryContent.classList.toggle('markdown-rendered', isMarkdown);
             console.log('✅ 已更新分頁模式摘要內容（Markdown 渲染）');
         } else {
             console.warn('⚠️ 找不到 #summaryContent 元素');
@@ -474,6 +477,7 @@
         const combinedSummaryContent = Utils.safeQuerySelector('#combinedSummaryContent');
         if (combinedSummaryContent) {
             combinedSummaryContent.innerHTML = renderedContent;
+            combinedSummaryContent.classList.toggle('markdown-rendered', isMarkdown);
             console.log('✅ 已更新合併模式摘要內容（Markdown 渲染）');
         } else {
             console.warn('⚠️ 找不到 #combinedSummaryContent 元素');
