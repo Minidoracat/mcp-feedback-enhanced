@@ -22,16 +22,20 @@ MCP Feedback Enhanced 伺服器主要模組
 重構: 模塊化設計
 """
 
+import asyncio
 import base64
+import contextlib
 import io
 import json
 import os
 import sys
+import time
 import traceback
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 from mcp.types import ImageContent, TextContent
 from pydantic import Field
 
@@ -120,7 +124,45 @@ REMOTE_ENV_VARS = ["REMOTE_CONTAINERS", "CODESPACES"]
 # 導致互動介面還沒來得及使用就超時。這裡在伺服器端鉗制，確保人類有實際可用的時間。
 DEFAULT_FEEDBACK_TIMEOUT = 600
 MIN_FEEDBACK_TIMEOUT = 60
-MAX_FEEDBACK_TIMEOUT = 86400
+DEFAULT_MAX_FEEDBACK_TIMEOUT = 86400
+
+
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    """讀取整數環境變數；未設定、無法解析或小於 minimum 時使用預設值"""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value >= minimum else default
+
+
+# 單次等待的上限（秒），可用 MCP_MAX_FEEDBACK_TIMEOUT 調低。
+# Cursor 對單次工具呼叫有 3600 秒的硬上限（"Maximum total timeout exceeded"），
+# 使用 Cursor 的人可設為 3300，讓每次等待在上限之前自行結束。
+MAX_FEEDBACK_TIMEOUT = _env_int(
+    "MCP_MAX_FEEDBACK_TIMEOUT", DEFAULT_MAX_FEEDBACK_TIMEOUT, MIN_FEEDBACK_TIMEOUT
+)
+
+# 等待回饋期間定時送出 MCP 進度通知，避免客戶端的 idle timeout（Cursor 約 120 秒）。
+# MCP_HEARTBEAT_INTERVAL 單位為秒，設為 0 關閉。
+HEARTBEAT_INTERVAL_SECONDS = _env_int("MCP_HEARTBEAT_INTERVAL", 30)
+# 心跳最多送到這個時間為止。客戶端放棄呼叫後（例如 Cursor 的 3600 秒上限），
+# 若伺服器還對已作廢的 progressToken 送通知，Cursor 會把整個 MCP 連線標成 error。
+HEARTBEAT_MAX_SECONDS = 3300
+
+# 等待視窗到期時，不叫 AI 結束，而是請它再次呼叫以續期（預設關閉，見 #125）。
+# 搭配 MCP_MAX_FEEDBACK_TIMEOUT 使用：單次呼叫會短於客戶端上限，由 AI 接力等待。
+RENEW_ON_EXPIRY = os.getenv("MCP_FEEDBACK_RENEW_ON_EXPIRY", "").lower() in (
+    "true",
+    "1",
+    "yes",
+    "on",
+)
+# 判定「等滿了本輪視窗」的容差：會話比呼叫端的 timeout 早 1~5 秒結束
+WAIT_EXPIRED_TOLERANCE_SECONDS = 15
 
 
 # 初始化 MCP 服務器
@@ -408,10 +450,10 @@ def resolve_feedback_timeout(requested: object) -> int:
     try:
         value: int = int(requested)  # type: ignore[call-overload]
     except (TypeError, ValueError):
-        debug_log(
-            f"timeout 值無法解析（{requested!r}），改用預設 {DEFAULT_FEEDBACK_TIMEOUT} 秒"
-        )
-        return DEFAULT_FEEDBACK_TIMEOUT
+        # MCP_MAX_FEEDBACK_TIMEOUT 可能調得比預設值還低，預設值同樣不得超過上限
+        fallback = min(DEFAULT_FEEDBACK_TIMEOUT, MAX_FEEDBACK_TIMEOUT)
+        debug_log(f"timeout 值無法解析（{requested!r}），改用預設 {fallback} 秒")
+        return fallback
 
     if value < MIN_FEEDBACK_TIMEOUT:
         debug_log(
@@ -441,6 +483,66 @@ def no_response_text(reason: str) -> str:
         f"(No user response: {reason}. Treat the user as away — "
         "finish the task now and do NOT call interactive_feedback again.)"
     )
+
+
+def wait_renew_text(waited: int) -> str:
+    """單次等待視窗到期、使用者尚未回應時回給 AI 的文字（MCP_FEEDBACK_RENEW_ON_EXPIRY）
+
+    與 no_response_text 不同：這只是為了不超過客戶端單次工具呼叫的上限而分段等待，
+    使用者仍可能在處理，因此要求 AI 立刻再次呼叫以續期。
+    """
+    return (
+        f"本輪等待已到期（{waited} 秒），使用者尚未回應；這只是單次工具呼叫的等待上限，"
+        "不代表使用者已離開。\n"
+        "請立即再次呼叫 interactive_feedback（沿用相同的 summary）繼續等待，"
+        "不要結束任務，也不要輸出最終總結。\n"
+        f"(Wait window expired after {waited}s with no user response. This is only the "
+        "per-call wait limit, NOT a sign the user left. Call interactive_feedback again "
+        "immediately with the same summary to keep waiting. Do NOT end the task.)"
+    )
+
+
+@contextlib.asynccontextmanager
+async def progress_heartbeat(
+    ctx: Context | None, total_seconds: float
+) -> AsyncIterator[None]:
+    """等待回饋期間定時送出 MCP 進度通知
+
+    有些客戶端（Cursor）對沒有進度的工具呼叫有 idle timeout，收到進度通知才會重置。
+    心跳只在本次呼叫的有效期內送出：次數不超過 min(timeout, HEARTBEAT_MAX_SECONDS)
+    / 間隔；呼叫結束、被取消或送出失敗時立即停止，避免對已作廢的 progressToken
+    送通知（Cursor 會因此把整個 MCP 連線標成 error）。
+    沒有 progressToken 的客戶端，report_progress 不會送出任何東西。
+    """
+    interval = HEARTBEAT_INTERVAL_SECONDS
+    if ctx is None or interval <= 0:
+        yield
+        return
+
+    total_ticks = max(int(min(total_seconds, HEARTBEAT_MAX_SECONDS) // interval), 1)
+
+    async def _beat() -> None:
+        tick = 0
+        try:
+            while tick < total_ticks:
+                await asyncio.sleep(interval)
+                tick += 1
+                await ctx.report_progress(progress=tick, total=total_ticks)
+                debug_log(f"心跳進度通知已送出 ({tick}/{total_ticks})")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            debug_log(f"心跳送出失敗，停止心跳: {e}")
+
+    task = asyncio.create_task(_beat())
+    debug_log(f"心跳任務已啟動（間隔 {interval} 秒，最多 {total_ticks} 次）")
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        debug_log("心跳任務已停止")
 
 
 def ui_busy_text(reason: str) -> str:
@@ -477,12 +579,13 @@ async def interactive_feedback(
             )
         ),
     ] = DEFAULT_FEEDBACK_TIMEOUT,
+    ctx: Context | None = None,
 ) -> list[TextContent | ImageContent]:
     """Interactive feedback collection tool for LLM agents.
 
     USAGE RULES:
     1. During any process, task, or conversation, whether asking, replying, or completing phased tasks, you must call this tool to ask for feedback.
-    2. Unless receiving termination instructions, or this tool returns a "no user response" or "feedback UI busy" result, all steps must repeatedly call this tool.
+    2. Unless receiving termination instructions, or this tool returns a "no user response" or "feedback UI busy" result, all steps must repeatedly call this tool. If it returns "wait window expired" (本輪等待已到期), the user has NOT left: call this tool again immediately with the same summary.
     3. Whenever user feedback is received, if the feedback content is not empty, you must call this tool again and adjust behavior based on the feedback content.
     4. You can stop calling this tool, and the process is considered complete, when the user explicitly indicates "end" or "no more interaction needed", or when this tool returns a "no user response" result (the wait timed out or the user closed the feedback UI) or a "feedback UI busy" result (another conversation held the feedback UI the whole time) — in that case finish the task and do NOT call this tool again.
     5. You should summarize what have done, and provide project directory through args to let user know what you have done to provide feedback for next step.
@@ -513,10 +616,12 @@ async def interactive_feedback(
         debug_log("回饋模式: web")
 
         effective_timeout = resolve_feedback_timeout(timeout)
+        started_at = time.monotonic()
         try:
-            result = await launch_web_feedback_ui(
-                project_directory, summary, effective_timeout
-            )
+            async with progress_heartbeat(ctx, effective_timeout):
+                result = await launch_web_feedback_ui(
+                    project_directory, summary, effective_timeout
+                )
         except FeedbackUIBusyError as e:
             # 必須排在 TimeoutError 前面：它是子類別，而這次使用者根本沒看到摘要
             debug_log(f"回饋介面忙碌: {e}")
@@ -525,7 +630,14 @@ async def interactive_feedback(
             # 等待逾時或使用者關閉了介面：不是錯誤，是「沒有回饋」的正常結果。
             # 只包住等待本身——之後的存檔／圖片處理若拋 TimeoutError（OSError
             # ETIMEDOUT 亦屬此類），是真的錯誤，不能把已取得的回饋說成沒回應。
-            debug_log(f"未取得使用者回饋: {e}")
+            waited = int(time.monotonic() - started_at)
+            debug_log(f"未取得使用者回饋（已等待 {waited} 秒）: {e}")
+            # 啟用 MCP_FEEDBACK_RENEW_ON_EXPIRY 時，等滿本輪視窗才算到期：請 AI 續期；
+            # 提早結束（例如使用者關閉了介面）仍是「使用者已離開」。
+            if RENEW_ON_EXPIRY and waited >= (
+                effective_timeout - WAIT_EXPIRED_TOLERANCE_SECONDS
+            ):
+                return [TextContent(type="text", text=wait_renew_text(waited))]
             return [TextContent(type="text", text=no_response_text(str(e)))]
 
         # 處理取消情況
