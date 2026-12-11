@@ -207,6 +207,9 @@ pip install uv
 | `MCP_WEB_PORT` | Web UI 端口（`0` 表示由系统分配可用端口，每次启动可能不同） | `0`、`1024-65535` | `8765` |
 | `MCP_DESKTOP_MODE` | 桌面应用程序模式 | `true`/`false` | `false` |
 | `MCP_LANGUAGE` | 强制指定网页界面语言（也用于返回给 AI 的错误信息） | `zh-TW`/`zh-CN`/`en` | 未设置 |
+| `MCP_MAX_FEEDBACK_TIMEOUT` | 单次 `interactive_feedback` 等待的上限（秒），更大的 `timeout` 会被限制到这个值。Cursor 对单次工具调用有 3600 秒的硬上限，使用 Cursor 可设为 `3300` | `60` 以上 | `86400` |
+| `MCP_HEARTBEAT_INTERVAL` | 等待期间发送 MCP 进度通知的间隔（秒），避免 Cursor 等客户端触发 idle timeout；调用结束或超过 3300 秒后停止。`0` 表示关闭 | `0` 或正整数 | `30` |
+| `MCP_FEEDBACK_RENEW_ON_EXPIRY` | 等满一轮等待窗口仍无响应时，请 AI 再次调用工具，而不是结束任务；与 `MCP_MAX_FEEDBACK_TIMEOUT` 搭配使用 | `true`/`false` | `false` |
 
 **`MCP_WEB_HOST` 说明**：
 - `127.0.0.1`（默认）：仅本地访问，**建议保持此设置**

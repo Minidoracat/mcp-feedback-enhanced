@@ -210,6 +210,9 @@ follow mcp-feedback-enhanced instructions
 | `MCP_WEB_PORT` | Web UI port (`0` lets the OS pick a free port, which can change on every start) | `0`, `1024-65535` | `8765` |
 | `MCP_DESKTOP_MODE` | Desktop application mode | `true`/`false` | `false` |
 | `MCP_LANGUAGE` | Force the Web UI language (also used for error messages returned to the AI) | `zh-TW`/`zh-CN`/`en` | Not set |
+| `MCP_MAX_FEEDBACK_TIMEOUT` | Upper bound (seconds) of one `interactive_feedback` wait; larger `timeout` values are clamped. Cursor aborts any single tool call after 3600 s, so Cursor users can set `3300` | `60`+ | `86400` |
+| `MCP_HEARTBEAT_INTERVAL` | Seconds between MCP progress notifications while waiting (keeps clients such as Cursor from hitting their idle timeout; stops after 3300 s or when the call ends). `0` disables | `0` or a positive integer | `30` |
+| `MCP_FEEDBACK_RENEW_ON_EXPIRY` | When a full wait window expires, tell the AI to call the tool again instead of finishing the task. Use together with `MCP_MAX_FEEDBACK_TIMEOUT` | `true`/`false` | `false` |
 
 **`MCP_WEB_HOST` Explanation**:
 - `127.0.0.1` (default): Local access only — **keep this setting**
