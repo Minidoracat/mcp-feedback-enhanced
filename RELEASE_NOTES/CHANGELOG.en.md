@@ -2,12 +2,18 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
-## [v2.9.2] - Unreleased - Concurrent Calls Queue, and Port Selection No Longer Kills Other Programs
+## [v2.9.2] - 2026-12-11 - Concurrent Calls Queue, and Port Selection No Longer Kills Other Programs
 
 ### 🌟 Highlights
 - While an MCP server is still waiting for feedback, a call from another conversation now waits its turn instead of taking over the first conversation's page.
 - When the preferred port is taken, the server uses the next free port instead of killing the program that holds it.
 - The AI summary is no longer padded with blank lines between paragraphs, headings and list items.
+- The server now sends MCP progress notifications while it waits for feedback; Cursor users can keep each wait under Cursor's 3600-second limit and can have the AI keep waiting after a wait window ends.
+
+### ✨ New Features
+- **MCP progress notifications while waiting for feedback** ([#276](https://github.com/Minidoracat/mcp-feedback-enhanced/pull/276)): the server sends a progress notification every 30 seconds while it waits. Change the interval with `MCP_HEARTBEAT_INTERVAL`, or set it to `0` to turn them off. Clients such as Cursor reset their idle timer only when progress arrives. Notifications stop after 3300 seconds, and as soon as the call ends, is cancelled or a send fails: Cursor gives up on any single tool call after 3600 seconds and drops that call's progress token, and a notification for a dropped token makes Cursor mark the whole MCP server as errored until it is restarted. Nothing is sent when the client did not ask for progress.
+- **`MCP_MAX_FEEDBACK_TIMEOUT` lowers the limit of one wait** ([#276](https://github.com/Minidoracat/mcp-feedback-enhanced/pull/276)): the default is 86400 seconds and the minimum is 60; larger `timeout` values are clamped to it. When Cursor gives up on a call the server does not find out, so that request keeps the page until it times out and later calls wait behind it. Cursor users can set `3300` so that each wait ends on its own before Cursor gives up.
+- **`MCP_FEEDBACK_RENEW_ON_EXPIRY` asks the AI to call again after a full wait window** ([#276](https://github.com/Minidoracat/mcp-feedback-enhanced/pull/276)): when set to `true` and a full wait window passes with no feedback, the result tells the AI to call again right away with the same summary instead of finishing the task. If the user closes the UI, or the session timeout the user set runs out, the result still says the user has left. Off by default. Thanks to @LyricalNanoha for the PR and the Cursor log analysis.
 
 ### 🐛 Bug Fixes
 - **A second call took over a session that was still waiting for feedback** ([#142](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/142)): when call B arrived while the server was waiting for feedback on call A, B replaced A as the only active session and took over the same page, so all later feedback went to B and A could only wait for its timeout. Later calls now queue: B creates its session only after A gets feedback, times out or has its UI closed. If A gets feedback, B reuses the same page; if A times out or its UI is closed, B opens a new page. The time B spends in the queue comes out of B's timeout; if B has not got its turn with 30 seconds left, it returns a "feedback UI busy" result that tells the AI to finish and not call again, because this summary was never shown to the user. The message record that the page sends to `/api/add-user-message` now carries the session ID too, so it is not filed under the next session.
@@ -19,10 +25,12 @@ This document records all version updates for **MCP Feedback Enhanced**.
 - If two IDE windows each start an MCP server, the one that starts second uses the next port (for example 8766) and opens its own page. Set `MCP_WEB_PORT` for each server if you want fixed ports.
 - If you forward only port 8765 over SSH and 8765 is already taken (for example by an old server process), the server now uses 8766 or a later port: forward the port shown in the URL that the MCP log prints.
 - While calls queue, the page shows only the request that is waiting for feedback; there is no queue indicator. If the IDE stops a call without telling the server, that request keeps the page until it times out and later calls wait behind it: submit anything on the page, or close the page and wait 75 seconds, to move on to the next request.
+- With Cursor, set `MCP_MAX_FEEDBACK_TIMEOUT=3300`; to have the AI keep waiting after each window, also set `MCP_FEEDBACK_RENEW_ON_EXPIRY=true`. On renewal the page stays open and switches to the new round once the AI calls again; text typed in the previous round but not yet submitted is cleared.
 
 ### ✅ Tests
 - `test_concurrent_feedback_calls.py` — a second call queues, and after A gets its own feedback, B reuses the same page; when A's UI is closed or A is cancelled, the UI passes to B; a queue timeout returns "busy" and leaves A alone; a cancelled queued call creates no session, and the queue time comes out of the timeout; the busy result tells the AI to stop without saying that the user left; message records go to the named session.
 - `test_port_manager.py` — when a process whose command line contains `uvicorn` and `mcp-feedback-enhanced` holds the preferred port, another port is picked and the process keeps running; when the preferred port 65535 is taken, the search moves down without raising `OverflowError`; the two tests for the old cleanup rule are removed.
+- `test_cursor_call_limit.py` — defaults are unchanged when no environment variable is set; environment variables are parsed and invalid values fall back; with a lowered limit, an unparsable `timeout` stays under it; heartbeats follow the deadline, none are sent when the interval is longer than the window, and a slow send does not run past the deadline; nothing is sent after the call ends, is cancelled or a send fails; renewal is off by default, and when on it applies only to natural expiry, never to a closed UI wherever in the window that lands; a session that runs out raises `FeedbackWaitExpiredError`, and a closed UI raises a plain `TimeoutError`.
 
 ---
 
