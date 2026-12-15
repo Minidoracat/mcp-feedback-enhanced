@@ -2,68 +2,71 @@
 
 **🌐 Language / 語言切換:** **English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
-**Original Author:** [Fábio Ferreira](https://x.com/fabiomlferreira) | [Original Project](https://github.com/noopstudios/interactive-feedback-mcp) ⭐
-**Enhanced Fork:** [Minidoracat](https://github.com/Minidoracat)
-**UI Design Reference:** [sanshao85/mcp-feedback-collector](https://github.com/sanshao85/mcp-feedback-collector)
+[![PyPI version](https://img.shields.io/pypi/v/mcp-feedback-enhanced)](https://pypi.org/project/mcp-feedback-enhanced/)
+[![Monthly PyPI downloads](https://img.shields.io/pypi/dm/mcp-feedback-enhanced)](https://pypistats.org/packages/mcp-feedback-enhanced)
+[![MIT license](https://img.shields.io/github/license/Minidoracat/mcp-feedback-enhanced)](LICENSE)
 
-> ## 📢 Maintenance Status (2026-08)
->
-> The project is maintained again. **Please upgrade to v2.9.0 or later** — earlier versions have known security issues:
->
-> ```bash
-> uvx mcp-feedback-enhanced@latest
-> ```
->
-> **What changed in v2.9.0:**
-> - 🔒 **DNS rebinding fixed** (reported privately as `GHSA-r627-jm6x-pj5r`): a malicious web page could point its own domain at `127.0.0.1` and read your sessions; on a `0.0.0.0` bind it could also change settings and submit feedback in your place. The server now checks the `Host` header and requires a token generated at every start. **Usage change:** open the Web UI from the URL the server opens or prints in the MCP log (it carries the token); if you reach it by a host name, list that name in `MCP_WEB_ALLOWED_HOSTS`. See [SECURITY.md](SECURITY.md).
->
-> **What changed in v2.6.1:**
-> - 🔒 **Command execution removed** — fixes [#219](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/219) (unauthenticated WebSocket could execute arbitrary programs). The old blocklist only caught shell metacharacters, but since execution used `shell=False` metacharacters were never the risk — `cat`, `curl`, `wget`, `python` passed straight through, and auto-command was **enabled by default**. The feature is gone for good. See [SECURITY.md](SECURITY.md).
-> - 🔒 **Cross-Site WebSocket Hijacking fixed** (reported privately as `GHSA-cmr5-gpm3-79vf`, `GHSA-2wx7-r4rh-f663`): browsers are not restricted by the same-origin policy when opening a WebSocket, so a malicious page could make your browser connect to the local `/ws`. `Origin` is now validated before `accept()`, and cross-origin attempts are rejected with 403.
-> - 🐛 Fixed the Starlette breaking change that made the Web UI return 500 ([#213](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/213), [#217](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/217), [#221](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/221), [#228](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/228)).
-> - 🐛 Fixed image serialization ([#154](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/154) and related) by switching to standard `mcp.types.ImageContent`.
->
-> **Current maintenance scope:** security issues, and compatibility breaks that make installs
-> unusable (dependency updates, upstream breaking changes). Anything beyond that will be decided
-> from community feedback — see the pinned discussion.
->
-> **One thing worth stating plainly:** the original selling point was "consolidate multiple
-> round-trips into a single Cursor request to save quota". Cursor moved to token-based usage
-> pricing in June 2025, so that premise **no longer holds**
-> (see [#115](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/115), [#200](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/200)).
-> The positioning is now "insert human checkpoints into long-running tasks" — not a quota-saving tool.
->
-> Also note MCP and its clients now natively support **Elicitation** (server-initiated requests
-> for user input) and **MCP Apps** (tools returning interactive UI). If native capabilities cover
-> your needs, just use those — if there's something native can't do, please say so in the
-> discussion. That's what will decide what gets fixed next.
+MCP Feedback Enhanced is an [MCP server](https://modelcontextprotocol.io/) that lets your AI assistant pause for feedback during a long task. When the assistant calls `interactive_feedback`, you can review its summary in the Web UI and reply with text or a screenshot before it continues.
 
-## 🎯 Core Concept
+Use it locally, in WSL with your Windows browser, or on a remote machine via [SSH port forwarding](docs/en/ssh-remote/browser-launch-issues.md).
 
-This is an [MCP server](https://modelcontextprotocol.io/) that establishes **feedback-oriented development workflows**, providing **Web UI and Desktop Application** dual interface options, perfectly adapting to local, **SSH Remote environments**, and **WSL (Windows Subsystem for Linux) environments**. By guiding AI to confirm with users rather than making speculative operations, it inserts human checkpoints into long-running tasks, reducing drift and rework.
+> **Upgrade to v2.9.0 or later.** Earlier versions have known security issues. Open the full URL the server launches or prints in the MCP log, including `?token=…`. The token changes on restart. Keep the URL private. If you use a custom hostname, add it to `MCP_WEB_ALLOWED_HOSTS`. See [SECURITY.md](SECURITY.md).
 
-**🌐 Dual Interface Architecture Advantages:**
-- 🌐 **Web UI**: No GUI dependencies required, suitable for local, remote and WSL environments (the primary maintained interface)
-- 🖥️ **Desktop Application**: A Tauri shell that loads the same Web UI, supporting Windows, macOS, Linux (**maintenance-only since v2.8.0, no new features, scheduled for removal in v3** — see "Desktop application maintenance status" below)
-- 📦 **Unified Functionality**: Both interfaces provide exactly the same functional experience
+## 🚀 Quick Start
 
-**Supported Platforms:** [Cursor](https://www.cursor.com) | [Cline](https://cline.bot) | [Windsurf](https://windsurf.com) | [Augment](https://www.augmentcode.com) | [Trae](https://www.trae.ai)
+### 1. Try the Web UI
 
-### 🔄 Workflow
-1. **AI Call** → `mcp-feedback-enhanced` tool
-2. **Interface Launch** → Auto-open desktop application or browser interface (based on configuration)
-3. **Smart Interaction** → Prompt selection, text input, image upload, auto-submit
-4. **Real-time Feedback** → WebSocket connection delivers information to AI instantly
-5. **Session Tracking** → Auto-record session history and statistics
-6. **Process Continuation** → AI adjusts behavior or ends task based on feedback
+If you don't have `uv`, install it with `pip install uv`. Run this preview without an MCP client, then press `Ctrl+C` to stop it:
+
+```bash
+uvx mcp-feedback-enhanced@latest test --web
+```
+
+### 2. Configure MCP
+
+Set your client to run `uvx mcp-feedback-enhanced@latest`. For clients that use `mcpServers`, add this entry to your configuration:
+
+```json
+{
+  "mcpServers": {
+    "mcp-feedback-enhanced": {
+      "command": "uvx",
+      "args": ["mcp-feedback-enhanced@latest"]
+    }
+  }
+}
+```
+
+### 3. Ask for feedback at a specific point
+
+For example, ask your assistant: “Before editing any files, summarize your plan and call `interactive_feedback` so I can review it.”
+
+**Supported clients:** [Cursor](https://www.cursor.com) | [Cline](https://cline.bot) | [Windsurf](https://windsurf.com) | [Augment](https://www.augmentcode.com) | [Trae](https://www.trae.ai)
+
+## Maintenance and releases
+
+[Minidoracat](https://github.com/Minidoracat) is the primary maintainer of this enhanced fork. Security fixes and compatibility issues that prevent the server from working take priority. The **Web UI** is the primary interface. The desktop app has been **maintenance-only since v2.8.0** and is scheduled for removal in v3.
+
+In [v2.9.2](https://github.com/Minidoracat/mcp-feedback-enhanced/releases/tag/v2.9.2) (2026-12-11):
+
+- Concurrent feedback requests on the same server now queue instead of replacing another conversation's pending request ([#142](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/142)).
+- [Community PR #276](https://github.com/Minidoracat/mcp-feedback-enhanced/pull/276) by @LyricalNanoha added progress notifications and a configurable limit per wait to work with Cursor's timeouts.
+
+This tool is for reviewing work, **not for saving Cursor quota** ([#115](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/115), [#200](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/200)). If your client's native Elicitation or MCP Apps support already meets your needs, use it. Share any gaps in [discussion #235](https://github.com/Minidoracat/mcp-feedback-enhanced/discussions/235).
+
+[GitHub Releases](https://github.com/Minidoracat/mcp-feedback-enhanced/releases) · [Full changelog](RELEASE_NOTES/CHANGELOG.en.md)
+
+<details>
+<summary>Earlier security and compatibility fixes</summary>
+
+- **v2.9.0 — DNS rebinding** (`GHSA-r627-jm6x-pj5r`): a malicious page could read sessions and, on a `0.0.0.0` bind, change settings or submit feedback on your behalf. The server now checks `Host` and requires a token generated at startup.
+- **v2.6.1 — Unauthenticated command execution** ([#219](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/219)): the WebSocket could run arbitrary programs. The blocklist was ineffective and automatic execution was on by default. Command execution was removed entirely.
+- **v2.6.1 — Cross-site WebSocket hijacking** (`GHSA-cmr5-gpm3-79vf`, `GHSA-2wx7-r4rh-f663`): the server now checks `Origin` before accepting `/ws` connections and rejects cross-site attempts with HTTP 403.
+- **v2.6.1 — Compatibility:** fixed Web UI errors (HTTP 500) after a Starlette change ([#213](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/213), [#217](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/217), [#221](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/221), [#228](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/228)) and fixed image serialization with `mcp.types.ImageContent` ([#154](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/154)).
+
+</details>
 
 ## 🌟 Key Features
-
-### 🖥️ Dual Interface Support
-- **Desktop Application**: Cross-platform native application based on Tauri, supporting Windows, macOS, Linux
-- **Web UI Interface**: Lightweight browser interface suitable for remote and WSL environments
-- **Environment Adaptation**: In WSL the interface opens in the Windows browser automatically; SSH Remote needs port forwarding (see FAQ)
-- **Unified Feature Experience**: Both interfaces provide exactly the same functionality
 
 ### 📝 Smart Workflow
 - **Prompt Management**: CRUD operations for common prompts, usage statistics, intelligent sorting
@@ -116,30 +119,10 @@ This is an [MCP server](https://modelcontextprotocol.io/) that establishes **fee
 - `Ctrl+V`（Windows/Linux）/ `Cmd+V`（macOS）：Direct paste clipboard images
 - `Ctrl+I`（Windows/Linux）/ `Cmd+I`（macOS）：Quick focus input box (Thanks @penn201500)
 
-## 🚀 Quick Start
+## ⚙️ Advanced Settings
 
-### 1. Installation & Testing
-```bash
-# Install uv (if not already installed)
-pip install uv
-```
+### Web UI configuration
 
-### 2. Configure MCP
-**Basic Configuration** (suitable for most users):
-```json
-{
-  "mcpServers": {
-    "mcp-feedback-enhanced": {
-      "command": "uvx",
-      "args": ["mcp-feedback-enhanced@latest"],
-      "timeout": 600,
-      "autoApprove": ["interactive_feedback"]
-    }
-  }
-}
-```
-
-**Advanced Configuration** (requires custom environment):
 ```json
 {
   "mcpServers": {
@@ -159,7 +142,8 @@ pip install uv
 }
 ```
 
-**Desktop Application Configuration** (v2.5.0 new feature - using native desktop application):
+### Desktop application configuration
+
 ```json
 {
   "mcpServers": {
@@ -183,23 +167,12 @@ pip install uv
 >
 > The desktop application is **maintenance-only**: no new features (always-on-top, staying resident, keeping the window after submit), only security fixes and "cannot launch at all" compatibility fixes; it is scheduled for removal in v3, and the release notes will name the last version that still ships the desktop binaries. Why: it is a thin Tauri shell around the Web UI, yet it accounts for ~80% of the package size, needs three-platform CI plus code signing, and most reported issues are platform-compatibility problems that cannot be reproduced in CI (antivirus false positives, glibc, Gatekeeper, high DPI, multi-monitor).
 >
-> - **To keep using desktop mode**: change the `args` in your IDE's MCP configuration from `mcp-feedback-enhanced@latest` to a pinned version (e.g. `mcp-feedback-enhanced@2.8.0`) and keep `MCP_DESKTOP_MODE=true`. Since 2.8.0, if the desktop shell cannot start (quarantined by antivirus, glibc too old, blocked by Gatekeeper, exits with an error right after launch), that call automatically opens the browser instead and prints the URL to stderr rather than waiting silently until the timeout; restarting the MCP server retries the desktop shell. Do not pin to 2.6.0 or earlier (unauthenticated command execution, see [SECURITY.md](SECURITY.md)).
+> - **To keep using desktop mode**: set `MCP_DESKTOP_MODE=true`. If you pin a version, choose one that still includes the desktop app and is at least v2.9.0. Older releases do not receive security fixes (see [SECURITY.md](SECURITY.md)). If the desktop shell cannot start, the server opens the browser instead and prints the URL to stderr. Restarting the MCP server retries the desktop shell.
 > - **To switch to web mode**: remove `MCP_DESKTOP_MODE`. The functionality is identical, the tab stays open after submit and refreshes on the next call. If you want a standalone window, open the feedback page in Chrome/Edge and choose "Install as app" — but that is a browser feature, not an equivalent of the desktop shell: the backend is still started by the MCP call, once the app window is closed the next call opens a normal browser tab rather than the app window, the app must be reinstalled if the port changes, and notification permission must be granted again; use an OS-level tool for always-on-top.
 
 **Configuration File Examples**:
 - Desktop Mode: [examples/mcp-config-desktop.json](examples/mcp-config-desktop.json)
 - Web Mode: [examples/mcp-config-web.json](examples/mcp-config-web.json)
-
-### 3. Prompt Engineering Setup
-For optimal results, add the following rules to your AI assistant:
-
-```
-# MCP Interactive Feedback Rules
-
-follow mcp-feedback-enhanced instructions
-```
-
-## ⚙️ Advanced Settings
 
 ### Environment Variables
 | Variable | Purpose | Values | Default |
@@ -293,18 +266,6 @@ make quick-check                                        # Quick check and auto-f
 - **Coverage Testing**: Generate HTML coverage report to `htmlcov/` directory
 - **Quality Checks**: Include linting, formatting, type checking
 
-## 🆕 Version History
-
-📋 **Complete Version History:** [RELEASE_NOTES/CHANGELOG.en.md](RELEASE_NOTES/CHANGELOG.en.md)
-
-### Latest Version Highlights (v2.6.0)
-- 📊 **Session Export Feature**: Support exporting session records to multiple formats for easy sharing and archiving
-- ⏸️ **Auto-commit Control**: Added pause and resume buttons for better control over auto-commit timing
-- 🔔 **System Notifications**: System-level notifications for important events with real-time alerts
-- ⏱️ **Session Timeout Optimization**: Redesigned session management with more flexible configuration options
-- 🌏 **I18n Enhancement**: Refactored internationalization architecture with full multilingual support for notifications
-- 🎨 **UI Simplification**: Significantly simplified user interface for improved user experience
-
 ## 🐛 Common Issues
 
 ### 🌐 SSH Remote Environment Issues
@@ -312,10 +273,10 @@ make quick-check                                        # Quick check and auto-f
 A: **Use SSH port forwarding** (secure, nothing exposed):
 
 1. Use default configuration (`MCP_WEB_HOST`: `127.0.0.1`)
-2. Set up SSH port forwarding (the local port does not have to match the remote one):
-   - **VS Code Remote SSH**: Press `Ctrl+Shift+P` → "Forward a Port" → Enter `8765`
-   - **Cursor SSH Remote**: Manually add port forwarding rule (port 8765)
-3. Wait for the AI to call `interactive_feedback`. Every time it opens the browser, the MCP log prints the URL with its token (no `MCP_DEBUG` needed): `http://127.0.0.1:8765/?token=…`
+2. Wait for the AI to call `interactive_feedback`. The MCP log prints the URL with its token (no `MCP_DEBUG` needed), for example `http://127.0.0.1:8765/?token=…`.
+3. Forward the port in that URL. If the default port `8765` is busy, the server selects another port. The local port need not match.
+   - **VS Code Remote SSH**: Press `Ctrl+Shift+P` → "Forward a Port" → enter the remote port.
+   - **Cursor SSH Remote**: Manually add a forwarding rule for that port.
 4. Copy that whole URL, replace `127.0.0.1:8765` with your forwarded local address (e.g. `localhost:8765`, or `localhost:9999` after `ssh -L 9999:localhost:8765`), and open it in your local browser. The token is required: plain `http://localhost:8765` shows a "This address needs a token" page.
 
 > ⚠️ Older READMEs recommended `MCP_WEB_HOST=0.0.0.0` to expose the service directly. **Still not recommended**:
@@ -333,35 +294,14 @@ A: Please confirm MCP tool status shows green light. **Solution**: Repeatedly to
 A: **Solution**: Completely close and restart VS Code or Cursor, reopen the project.
 
 ### 🔧 General Issues
-**Q: How to use desktop application?**
-A: v2.5.0 introduces cross-platform desktop application support. Set `"MCP_DESKTOP_MODE": "true"` in MCP configuration to enable:
-```json
-{
-  "mcpServers": {
-    "mcp-feedback-enhanced": {
-      "command": "uvx",
-      "args": ["mcp-feedback-enhanced@latest"],
-      "timeout": 600,
-      "env": {
-        "MCP_DESKTOP_MODE": "true",
-        "MCP_WEB_PORT": "8765"
-      },
-      "autoApprove": ["interactive_feedback"]
-    }
-  }
-}
-```
-**Configuration File Example**: [examples/mcp-config-desktop.json](examples/mcp-config-desktop.json)
-
-**Q: How to use legacy PyQt6 GUI interface?**
-A: v2.4.0 completely removed PyQt6 GUI dependencies. To use legacy GUI, specify v2.3.0 or earlier: `uvx mcp-feedback-enhanced@2.3.0`
-**Note**: Legacy versions don't include new features (prompt management, auto-submit, session management, desktop application, etc.).
+**Q: How do I enable the desktop app?**
+Set `MCP_DESKTOP_MODE=true` in your [MCP configuration](examples/mcp-config-desktop.json). The PyQt6 interface was removed in v2.4.0. Do not downgrade to bring it back: those versions have [known security issues](SECURITY.md).
 
 **Q: "Unexpected token 'D'" error appears**
 A: Debug output interference. Set `MCP_DEBUG=false` or remove the environment variable.
 
 **Q: Chinese character garbled text**
-A: Fixed in v2.0.3. Update to latest version: `uvx mcp-feedback-enhanced@latest`
+A: Fixed in v2.0.3. Update with `uvx mcp-feedback-enhanced@latest`.
 
 **Q: Image upload failure**
 A: Check file format (PNG/JPG/JPEG/GIF/BMP/WebP). System supports any size image files.

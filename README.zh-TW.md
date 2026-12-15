@@ -2,65 +2,71 @@
 
 **🌐 語言切換 / Language:** [English](README.md) | **繁體中文** | [简体中文](README.zh-CN.md)
 
-**原作者：** [Fábio Ferreira](https://x.com/fabiomlferreira) | [原始專案](https://github.com/noopstudios/interactive-feedback-mcp) ⭐
-**分支版本：** [Minidoracat](https://github.com/Minidoracat)
-**UI 設計參考：** [sanshao85/mcp-feedback-collector](https://github.com/sanshao85/mcp-feedback-collector)
+[![PyPI 版本](https://img.shields.io/pypi/v/mcp-feedback-enhanced)](https://pypi.org/project/mcp-feedback-enhanced/)
+[![PyPI 每月下載量](https://img.shields.io/pypi/dm/mcp-feedback-enhanced)](https://pypistats.org/packages/mcp-feedback-enhanced)
+[![MIT 授權](https://img.shields.io/github/license/Minidoracat/mcp-feedback-enhanced)](LICENSE)
 
-> ## 📢 維護狀態（2026-08）
->
-> 專案已恢復維護。**請升級到 v2.9.0 以上** — 更早的版本有已知的安全問題：
->
-> ```bash
-> uvx mcp-feedback-enhanced@latest
-> ```
->
-> **v2.9.0 的重要變更：**
-> - 🔒 **修復 DNS rebinding**（私下回報的 `GHSA-r627-jm6x-pj5r`）：惡意網頁可以把自己的網域指向 `127.0.0.1`，讀取你的會話；綁 `0.0.0.0` 時還能改設定、代替你送出回饋。伺服器現在會檢查 Host header，並要求每次啟動時產生的 token。**用法改變：** 請從伺服器開啟、或印在 MCP log 裡的網址開 Web UI（網址帶有 token）；用主機名稱連線時，要把名稱列進 `MCP_WEB_ALLOWED_HOSTS`。詳見 [SECURITY.md](SECURITY.md)。
->
-> **v2.6.1 的重要變更：**
-> - 🔒 **移除命令執行功能**：修復 [#219](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/219)（未認證 WebSocket 可執行任意程式）。原本的 blocklist 只擋 shell metacharacter，但因為使用 `shell=False`，metacharacter 本來就不是風險點——`cat`、`curl`、`wget`、`python` 等可直接執行；且自動執行命令**預設為啟用**。此功能已完全移除，不會再提供。詳見 [SECURITY.md](SECURITY.md)。
-> - 🔒 **修復 Cross-Site WebSocket Hijacking**（私下回報的 `GHSA-cmr5-gpm3-79vf`、`GHSA-2wx7-r4rh-f663`）：瀏覽器開啟 WebSocket 不受 same-origin policy 限制，惡意網頁可讓你的瀏覽器連上本機 `/ws`。現已在 `accept()` 前驗證 Origin，跨站連線一律以 403 拒絕。
-> - 🐛 修復新版 Starlette 造成 Web UI 直接 500 的問題（[#213](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/213)、[#217](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/217)、[#221](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/221)、[#228](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/228)）。
-> - 🐛 修復圖片序列化錯誤（[#154](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/154) 等），改用標準 `mcp.types.ImageContent`。
->
-> **目前維護範圍：** 安全問題、以及「裝了就壞」的相容性問題（依賴更新、上游破壞性變更）。
-> 其餘範圍會依社群回饋調整，詳見置頂 discussion。
->
-> **一個必須講清楚的事：** 本專案原始賣點是「在 Cursor 按次計費制下合併多輪互動以節省額度」。
-> Cursor 已於 2025 年 6 月改為依 token 用量計費，**這個前提已不成立**
-> （見 [#115](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/115)、[#200](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/200)）。
-> 現在的定位是「在長任務中插入人工檢查點」，不再是省額度工具。
->
-> 另外，MCP 協定與各用戶端現已原生支援 **Elicitation**（伺服器主動請求使用者輸入）
-> 與 **MCP Apps**（工具回傳互動式 UI）。如果原生能力已滿足你的需求，直接用原生的即可 —
-> 若有原生做不到的情境，歡迎到 discussion 告訴我，那會決定接下來修什麼。
+MCP Feedback Enhanced 是一個 [MCP 伺服器](https://modelcontextprotocol.io/)，讓 AI 助手在長任務中暫停，等你確認下一步。當助手呼叫 `interactive_feedback`，你可以在 Web UI 檢視工作摘要，用文字或截圖回饋，再讓助手繼續。
 
-## 🎯 核心概念
+你可以直接在本機使用，在 WSL 中透過 Windows 瀏覽器操作，或透過 [SSH 連接埠轉送](docs/zh-TW/ssh-remote/browser-launch-issues.md)連到遠端主機。
 
-這是一個 [MCP 伺服器](https://modelcontextprotocol.io/)，建立**回饋導向的開發工作流程**，提供**Web UI 和桌面應用程式**雙重選擇，完美支援本機、**SSH 遠端開發環境**與 **WSL (Windows Subsystem for Linux) 環境**。透過引導 AI 與使用者確認而非進行推測性操作，在長任務中插入人工檢查點，降低 AI 跑偏與返工。
+> **請升級到 v2.9.0 以上。** 舊版有已知的安全問題。請使用伺服器自動開啟或在 MCP 日誌中列出的完整網址，保留 `?token=…`。每次重啟都會產生新的 token，請勿分享網址。若使用自訂主機名稱，請將它加入 `MCP_WEB_ALLOWED_HOSTS`。詳見 [SECURITY.md](SECURITY.md)。
 
-**🌐 雙重介面架構優勢：**
-- 🌐 **Web UI 介面**：無需 GUI 依賴，適合本機、遠端和 WSL 環境（主要維護的介面）
-- 🖥️ **桌面應用程式**：載入同一個 Web UI 的 Tauri 殼，支援 Windows、macOS、Linux（**v2.8.0 起僅維護、不再新增功能，預計 v3 移除**，見下方「桌面應用程式維護狀態」）
-- 📦 **統一功能**：兩種介面提供完全相同的功能體驗
+## 🚀 快速開始
 
-**支援平台：** [Cursor](https://www.cursor.com) | [Cline](https://cline.bot) | [Windsurf](https://windsurf.com) | [Augment](https://www.augmentcode.com) | [Trae](https://www.trae.ai)
+### 1. 試用 Web UI
 
-### 🔄 工作流程
-1. **AI 呼叫** → `mcp-feedback-enhanced` 工具
-2. **介面啟動** → 自動開啟桌面應用程式或瀏覽器介面（根據設定）
-3. **智慧互動** → 提示詞選擇、文字輸入、圖片上傳、自動提交
-4. **即時回饋** → WebSocket 連線即時傳遞資訊給 AI
-5. **會話追蹤** → 自動記錄會話歷史與統計
-6. **流程繼續** → AI 根據回饋調整行為或結束任務
+若尚未安裝 `uv`，請先執行 `pip install uv`。不用設定 MCP 用戶端就能執行以下指令預覽介面，試用完按 `Ctrl+C` 停止：
+
+```bash
+uvx mcp-feedback-enhanced@latest test --web
+```
+
+### 2. 設定 MCP
+
+將用戶端的啟動指令設為 `uvx mcp-feedback-enhanced@latest`。若用戶端使用 `mcpServers`，請在設定檔中加入以下項目：
+
+```json
+{
+  "mcpServers": {
+    "mcp-feedback-enhanced": {
+      "command": "uvx",
+      "args": ["mcp-feedback-enhanced@latest"]
+    }
+  }
+}
+```
+
+### 3. 指定何時請你確認
+
+例如，告訴助手：「修改檔案前，先摘要說明你的計畫，呼叫 `interactive_feedback` 讓我確認。」
+
+**支援的用戶端：** [Cursor](https://www.cursor.com) | [Cline](https://cline.bot) | [Windsurf](https://windsurf.com) | [Augment](https://www.augmentcode.com) | [Trae](https://www.trae.ai)
+
+## 維護與版本紀錄
+
+[Minidoracat](https://github.com/Minidoracat) 是此增強版的主要維護者，優先處理安全問題及導致伺服器無法使用的重大相容性問題。**Web UI** 是主要維護的介面。桌面版**自 v2.8.0 起僅維護**，預計於 v3 移除。
+
+[v2.9.2](https://github.com/Minidoracat/mcp-feedback-enhanced/releases/tag/v2.9.2)（2026-12-11）解決了兩個等待回饋時常見的問題：
+
+- 同一台伺服器同時收到多個回饋請求時，後來的請求會排隊，不再覆蓋另一個對話正在等你回覆的頁面（[#142](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/142)）。
+- 社群貢獻者 @LyricalNanoha 的 [PR #276](https://github.com/Minidoracat/mcp-feedback-enhanced/pull/276) 加入等待期間的進度通知，並讓你設定單次等待上限，以配合 Cursor 的逾時限制。
+
+這個工具讓你在任務中途檢視成果，**不是用來節省 Cursor 額度**（[#115](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/115)、[#200](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/200)）。如果用戶端原生的 Elicitation 或 MCP Apps 已能滿足需求，直接使用即可。還有哪些情境無法處理，歡迎到[社群討論 #235](https://github.com/Minidoracat/mcp-feedback-enhanced/discussions/235) 分享。
+
+[GitHub Releases](https://github.com/Minidoracat/mcp-feedback-enhanced/releases) · [完整更新紀錄](RELEASE_NOTES/CHANGELOG.zh-TW.md)
+
+<details>
+<summary>歷來的安全與相容性修正</summary>
+
+- **v2.9.0 — DNS rebinding**（`GHSA-r627-jm6x-pj5r`）：惡意網頁原本能讀取會話內容，綁定 `0.0.0.0` 時還能更改設定或代你送出回饋。伺服器現在會檢查 `Host`，並要求每次啟動時產生的 token。
+- **v2.6.1 — 未經驗證即可執行命令**（[#219](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/219)）：原本可透過 WebSocket 執行任意程式，封鎖清單無法阻擋，自動執行也預設開啟。現已完全移除命令執行功能。
+- **v2.6.1 — 跨站 WebSocket 劫持**（`GHSA-cmr5-gpm3-79vf`、`GHSA-2wx7-r4rh-f663`）：伺服器會在接受 `/ws` 連線前驗證 `Origin`，以 HTTP 403 拒絕跨站連線。
+- **v2.6.1 — 相容性修正**：修復 Starlette 變更造成的 Web UI 錯誤（HTTP 500，見 [#213](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/213)、[#217](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/217)、[#221](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/221)、[#228](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/228)），並改用 `mcp.types.ImageContent` 修復圖片序列化錯誤（[#154](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/154)）。
+
+</details>
 
 ## 🌟 主要功能
-
-### 🖥️ 雙重介面支援
-- **桌面應用程式**：基於 Tauri 的跨平台原生應用，支援 Windows、macOS、Linux
-- **Web UI 介面**：輕量級瀏覽器介面，適合遠端和 WSL 環境
-- **環境適應**：WSL 中自動改用 Windows 瀏覽器開啟介面；SSH Remote 需設定連接埠轉送（見常見問題）
-- **統一功能體驗**：兩種介面提供完全相同的功能
 
 ### 📝 智慧工作流程
 - **提示詞管理**：常用提示詞的 CRUD 操作、使用統計、智慧排序
@@ -113,30 +119,10 @@
 - `Ctrl+V`（Windows/Linux）/ `Cmd+V`（macOS）：直接貼上剪貼簿圖片
 - `Ctrl+I`（Windows/Linux）/ `Cmd+I`（macOS）：快速聚焦輸入框 (感謝 @penn201500)
 
-## 🚀 快速開始
+## ⚙️ 進階設定
 
-### 1. 安裝與測試
-```bash
-# 安裝 uv（如果尚未安裝）
-pip install uv
-```
+### Web UI 設定
 
-### 2. 設定 MCP
-**基本設定**（適合大多數使用者）：
-```json
-{
-  "mcpServers": {
-    "mcp-feedback-enhanced": {
-      "command": "uvx",
-      "args": ["mcp-feedback-enhanced@latest"],
-      "timeout": 600,
-      "autoApprove": ["interactive_feedback"]
-    }
-  }
-}
-```
-
-**進階設定**（需要自訂環境）：
 ```json
 {
   "mcpServers": {
@@ -156,7 +142,8 @@ pip install uv
 }
 ```
 
-**桌面應用程式設定**（v2.5.0 新功能 - 使用原生桌面應用程式）：
+### 桌面應用程式設定
+
 ```json
 {
   "mcpServers": {
@@ -180,23 +167,12 @@ pip install uv
 >
 > 桌面應用程式進入 **maintenance-only**：不再新增功能（例如視窗置頂、常駐、提交後保留視窗），只修安全問題與「完全無法啟動」的相容性問題；預計於 v3 移除，屆時會在發布說明標明最後一個含桌面 binary 的版本。理由：它只是載入 Web UI 的一層 Tauri 殼，卻佔了套件八成體積、需要三平台 CI 與簽章，而回報的問題多是無法在 CI 重現的平台相容性（防毒誤判、glibc、Gatekeeper、高 DPI、多螢幕）。
 >
-> - **想繼續用桌面模式**：把 IDE 的 MCP 設定 `args` 從 `mcp-feedback-enhanced@latest` 改成固定版本（例如 `mcp-feedback-enhanced@2.8.0`），並保留 `MCP_DESKTOP_MODE=true`。2.8.0 起若桌面殼無法啟動（被防毒隔離、glibc 太舊、Gatekeeper 擋下、啟動後隨即出錯退出），該次會自動改開瀏覽器並在 stderr 印出網址，不再空等到逾時；重啟 MCP 伺服器後會再嘗試桌面。不要釘到 2.6.0 或更早（含未認證命令執行漏洞，見 [SECURITY.md](SECURITY.md)）。
+> - **繼續用桌面模式**：設定 `MCP_DESKTOP_MODE=true`。若要固定版本，請選擇仍包含桌面應用程式的 v2.9.0 以上版本。舊版不會回補安全修正（見 [SECURITY.md](SECURITY.md)）。若桌面版無法啟動，伺服器會改開瀏覽器並將網址寫入 stderr；重啟 MCP 伺服器後會再嘗試開啟桌面版。
 > - **改用 Web 模式**：移除 `MCP_DESKTOP_MODE` 即可，功能完全相同，提交後分頁會保留、下次呼叫自動更新內容。想要獨立視窗，可在 Chrome／Edge 開啟回饋頁後選「安裝為應用程式」——但這只是瀏覽器功能，不是桌面版的等價替代：後端仍由 MCP 呼叫啟動、關掉應用程式視窗後下次呼叫會開在一般瀏覽器分頁而非該視窗、連接埠改變時要重新安裝、通知權限需重新授權；視窗置頂請用作業系統工具。
 
 **設定檔範例**：
 - 桌面模式：[examples/mcp-config-desktop.json](examples/mcp-config-desktop.json)
 - Web 模式：[examples/mcp-config-web.json](examples/mcp-config-web.json)
-
-### 3. 設定提示工程
-為了取得最佳效果，請在 AI 助手中加入以下規則：
-
-```
-# MCP Interactive Feedback 規則
-
-注意在任務完成前根據mcp-feedback-enhanced工具的要求進行工具呼叫
-```
-
-## ⚙️ 進階設定
 
 ### 環境變數
 | 變數 | 用途 | 值 | 預設 |
@@ -290,19 +266,6 @@ make quick-check                                        # 快速檢查並自動�
 - **覆蓋率測試**：生成 HTML 覆蓋率報告到 `htmlcov/` 目錄
 - **品質檢查**：包含 linting、格式化、型別檢查
 
-
-## 🆕 版本更新記錄
-
-📋 **完整版本更新記錄：** [RELEASE_NOTES/CHANGELOG.zh-TW.md](RELEASE_NOTES/CHANGELOG.zh-TW.md)
-
-### 最新版本亮點（v2.6.0）
-- 📊 **會話匯出功能**: 支援將會話記錄匯出為多種格式，方便分享和存檔
-- ⏸️ **自動提交控制**: 新增暫停和開始按鈕，讓使用者更好控制自動提交時機
-- 🔔 **系統通知**: 新增系統級通知功能，重要事件即時提醒
-- ⏱️ **會話逾時機制優化**: 重新設計會話管理，提供更彈性的設定選項
-- 🌏 **多語系強化**: 重構多語系架構，通知系統也完整支援多語言
-- 🎨 **介面簡化**: 大幅簡化使用者介面，提升使用體驗
-
 ## 🐛 常見問題
 
 ### 🌐 SSH Remote 環境問題
@@ -310,10 +273,10 @@ make quick-check                                        # 快速檢查並自動�
 A: **建議使用 SSH 連接埠轉送**（安全，不暴露服務）：
 
 1. 使用預設設定（`MCP_WEB_HOST`: `127.0.0.1`）
-2. 設定 SSH 連接埠轉送（本機連接埠不必和遠端相同）：
-   - **VS Code Remote SSH**: 按 `Ctrl+Shift+P` → "Forward a Port" → 輸入 `8765`
-   - **Cursor SSH Remote**: 手動加入連接埠轉送規則（連接埠 8765）
-3. 等 AI 呼叫 `interactive_feedback`。每次開啟瀏覽器，MCP log 都會印出含 token 的網址（不需要 `MCP_DEBUG`）：`http://127.0.0.1:8765/?token=…`
+2. 等 AI 呼叫 `interactive_feedback`。MCP 日誌會列出含 token 的網址（不需要 `MCP_DEBUG`），例如 `http://127.0.0.1:8765/?token=…`。
+3. 轉送網址中的連接埠。若預設的 `8765` 已被占用，伺服器會改用其他連接埠。本機連接埠不必和遠端相同。
+   - **VS Code Remote SSH**：按 `Ctrl+Shift+P` →「Forward a Port」→ 輸入遠端連接埠。
+   - **Cursor SSH Remote**：手動為該連接埠加入轉送規則。
 4. 複製整段網址，把 `127.0.0.1:8765` 換成你轉送後的本機位址（例如 `localhost:8765`；用 `ssh -L 9999:localhost:8765` 時是 `localhost:9999`），在本機瀏覽器開啟。網址一定要帶 token：只開 `http://localhost:8765` 會看到「這個網址需要 token」的說明頁。
 
 > ⚠️ 舊版 README 曾建議設定 `MCP_WEB_HOST=0.0.0.0` 直接對外開放。**仍然不建議**：
@@ -331,35 +294,14 @@ A: 請確認 MCP 工具狀態為綠燈。**解決方法**：反覆開關 MCP 工
 A: **解決方法**：完全關閉並重新啟動 VS Code 或 Cursor，重新開啟專案。
 
 ### 🔧 一般問題
-**Q: 如何使用桌面應用程式？**
-A: v2.5.0 新增跨平台桌面應用程式支援。在 MCP 設定中加入 `"MCP_DESKTOP_MODE": "true"` 即可啟用：
-```json
-{
-  "mcpServers": {
-    "mcp-feedback-enhanced": {
-      "command": "uvx",
-      "args": ["mcp-feedback-enhanced@latest"],
-      "timeout": 600,
-      "env": {
-        "MCP_DESKTOP_MODE": "true",
-        "MCP_WEB_PORT": "8765"
-      },
-      "autoApprove": ["interactive_feedback"]
-    }
-  }
-}
-```
-**設定檔範例**：[examples/mcp-config-desktop.json](examples/mcp-config-desktop.json)
-
-**Q: 如何使用舊版 PyQt6 GUI 介面？**
-A: v2.4.0 版本已完全移除 PyQt6 GUI 依賴。如需使用舊版 GUI，請指定 v2.3.0 或更早版本：`uvx mcp-feedback-enhanced@2.3.0`
-**注意**：舊版本不包含新功能（提示詞管理、自動提交、會話管理、桌面應用程式等）。
+**Q: 如何啟用桌面版？**
+在 [MCP 設定檔](examples/mcp-config-desktop.json)中設定 `MCP_DESKTOP_MODE=true`。舊的 PyQt6 介面已於 v2.4.0 移除，請勿為此降級，舊版有[已知的安全問題](SECURITY.md)。
 
 **Q: 出現 "Unexpected token 'D'" 錯誤**
 A: 除錯輸出干擾。設定 `MCP_DEBUG=false` 或移除該環境變數。
 
 **Q: 中文字元亂碼**
-A: 已在 v2.0.3 修復。更新到最新版本：`uvx mcp-feedback-enhanced@latest`
+A: 已在 v2.0.3 修復。請執行 `uvx mcp-feedback-enhanced@latest` 更新。
 
 **Q: 圖片上傳失敗**
 A: 檢查檔案格式（PNG/JPG/JPEG/GIF/BMP/WebP）。系統支援任意大小的圖片檔案。
