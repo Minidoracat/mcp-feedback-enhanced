@@ -2,9 +2,17 @@
 
 This document records all version updates for **MCP Feedback Enhanced**.
 
-## [v2.9.3] - Unreleased
+## [v2.9.3] - 2026-12-17 - Keep Unsent Text When a Web Feedback Request Is Renewed
 
-- [#277](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/277): With `MCP_FEEDBACK_RENEW_ON_EXPIRY=true`, the Web UI keeps unsent text in the original tab when the AI calls again with the `renewal_id` from the expiry result. A different conversation gets a blank form, even if it goes first. Closing or reloading the tab discards drafts.
+### 🌟 Highlights
+- The Web UI now keeps your unsent text when the AI renews a wait in the same tab ([#277](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/277)).
+- If another conversation goes first, it gets a blank form. Your text returns when your conversation resumes, even if both requests have the same project and summary.
+
+### Usage
+- Renewal remains off by default. With `MCP_FEEDBACK_RENEW_ON_EXPIRY=true`, the AI should call `interactive_feedback` again with the same project and summary and the one-time `renewal_id` from the expiry result. Omit the ID for a new request.
+- Keep the original tab open. Closing or reloading it discards drafts. If you press Submit after the wait expires, submit again once your conversation resumes. The Web UI will not send the old form to the next conversation.
+
+---
 
 ## [v2.9.2] - 2026-12-11 - Concurrent Calls Queue, and Port Selection No Longer Kills Other Programs
 
