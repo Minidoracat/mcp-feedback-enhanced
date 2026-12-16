@@ -245,7 +245,9 @@ class TestRenewOnExpiry:
     async def test_disabled_by_default_keeps_stop_instruction(self, monkeypatch):
         """預設行為不變（#125）：到期仍叫 AI 結束"""
         monkeypatch.setattr(server, "RENEW_ON_EXPIRY", False)
-        self._patch_launch(monkeypatch, FeedbackWaitExpiredError("逾時"), elapsed=600)
+        self._patch_launch(
+            monkeypatch, FeedbackWaitExpiredError("逾時", session_id="A"), elapsed=600
+        )
 
         result = await _tool_fn()(project_directory=".", summary="摘要", timeout=600)
 
@@ -256,13 +258,16 @@ class TestRenewOnExpiry:
     @pytest.mark.asyncio
     async def test_enabled_natural_expiry_asks_ai_to_call_again(self, monkeypatch):
         monkeypatch.setattr(server, "RENEW_ON_EXPIRY", True)
-        self._patch_launch(monkeypatch, FeedbackWaitExpiredError("逾時"), elapsed=600)
+        self._patch_launch(
+            monkeypatch, FeedbackWaitExpiredError("逾時", session_id="A"), elapsed=600
+        )
 
         result = await _tool_fn()(project_directory=".", summary="摘要", timeout=600)
 
         text = result[0].text
         assert "請立即再次呼叫 interactive_feedback" in text
         assert "Call interactive_feedback again" in text
+        assert 'renewal_id="A"' in text
         assert "不要再次呼叫" not in text
 
     @pytest.mark.asyncio

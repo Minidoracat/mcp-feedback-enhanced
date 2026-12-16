@@ -82,6 +82,10 @@ class FeedbackWaitExpiredError(TimeoutError):
     MCP_FEEDBACK_RENEW_ON_EXPIRY 只能對自然到期請 AI 續期。
     """
 
+    def __init__(self, message: str, *, session_id: str):
+        super().__init__(message)
+        self.session_id = session_id
+
 
 # 訊息代碼現在從統一的常量文件導入
 # 使用 get_message_code 函數來獲取訊息代碼
@@ -99,6 +103,8 @@ class WebFeedbackSession:
         max_idle_time: int = 1800,
     ):
         self.session_id = session_id
+        self.renew_on_expiry = False
+        self.renewed_from = ""
         self.project_directory = project_directory
         self.summary = summary
         self.websocket: WebSocket | None = None
@@ -509,9 +515,11 @@ class WebFeedbackSession:
             debug_log(
                 f"會話 {self.session_id} 在 {actual_timeout} 秒後超時，開始清理資源..."
             )
-            await self._cleanup_resources_on_timeout()
+            await self._cleanup_resources_enhanced(
+                CleanupReason.TIMEOUT, preserve_websocket=self.renew_on_expiry
+            )
             raise FeedbackWaitExpiredError(
-                f"等待使用者回饋逾時（{actual_timeout}秒），介面已自動關閉"
+                f"等待使用者回饋逾時（{actual_timeout}秒）", session_id=self.session_id
             )
 
         except Exception as e:
@@ -694,7 +702,9 @@ class WebFeedbackSession:
         """超時時清理所有資源（保持向後兼容）"""
         await self._cleanup_resources_enhanced(CleanupReason.TIMEOUT)
 
-    async def _cleanup_resources_enhanced(self, reason: CleanupReason):
+    async def _cleanup_resources_enhanced(
+        self, reason: CleanupReason, *, preserve_websocket: bool = False
+    ):
         """增強的資源清理方法"""
         if self._cleanup_done:
             return  # 避免重複清理
@@ -737,8 +747,8 @@ class WebFeedbackSession:
                 self._cancel_disconnect_timer()
                 resources_cleaned += 1
 
-            # 2. 關閉 WebSocket 連接
-            if self.websocket:
+            # 續期時把連線留給下一輪，否則新分頁拿不到原分頁的草稿。
+            if self.websocket and not preserve_websocket:
                 try:
                     # 根據清理原因獲取訊息代碼
                     code_key_map = {

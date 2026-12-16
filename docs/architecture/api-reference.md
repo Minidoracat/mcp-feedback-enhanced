@@ -16,6 +16,8 @@ async def interactive_feedback(
     project_directory: str = ".",
     summary: str = "我已完成了您請求的任務。",
     timeout: int = 600,
+    *,
+    renewal_id: str = "",
 ) -> list[TextContent | ImageContent]
 ```
 
@@ -26,11 +28,13 @@ async def interactive_feedback(
 | `project_directory` | `str` | ❌ | `"."` | 專案目錄路徑，用於上下文顯示；路徑不存在時改用伺服器的工作目錄 |
 | `summary` | `str` | ❌ | `"我已完成了您請求的任務。"` | AI 助手的工作摘要，向使用者說明目前狀態 |
 | `timeout` | `int` | ❌ | `600` | 等待使用者回饋的逾時時間（秒），伺服器端鉗制在 60–86400，無法解析時用 600 |
+| `renewal_id` | `str` | 否 | `""` | 只在等待視窗自然到期後使用，原樣帶回該次結果指定的識別碼；新請求省略 |
 
 #### 回傳值
 MCP 內容列表：
 - 有回饋時：第一項是彙整文字回饋與圖片資訊的 `TextContent`，之後每張圖片一個 `ImageContent`
-- 等待逾時或使用者關閉介面：一個 `TextContent`，說明使用者未回應並要求 AI 結束任務、不要再呼叫本工具
+- 設定 `MCP_FEEDBACK_RENEW_ON_EXPIRY=true` 且等待視窗自然到期：回傳續期指示。沿用相同專案和摘要並帶回 `renewal_id`，原 Web 分頁會保留未送出的文字。識別碼限同一伺服器、同一專案使用一次，最多保留最近 20 個待續期請求。重新整理或關閉分頁不保留草稿。
+- 未啟用續期時等待逾時、使用者設定的會話逾時或關閉介面：一個 `TextContent`，說明使用者未回應並要求 AI 結束任務、不要再呼叫本工具
 - 同一個伺服器的另一個呼叫一直佔用回饋介面，排到只剩 30 秒仍未輪到：一個 `TextContent`，說明回饋介面忙碌、這次的摘要沒有顯示給使用者，並要求 AI 結束任務、不要再呼叫本工具
 - 使用者送出空白回饋：`TextContent("使用者未提供任何回饋內容。")`
 
@@ -194,7 +198,7 @@ ws://127.0.0.1:{port}/ws
 
 | `type` | 其他欄位 | 伺服器處理 |
 |--------|----------|------------|
-| `submit_feedback` | `feedback`、`images`、`settings` | 提交回饋，見下方說明 |
+| `submit_feedback` | `session_id`、`feedback`、`images`、`settings` | 提交回饋；若帶入的會話 ID 與目前會話不同，不提交，回傳目前會話的 `session_updated` |
 | `get_status` | 無 | 回傳 `status_update` |
 | `heartbeat` | `timestamp` | 更新心跳時間，回傳 `heartbeat_response` |
 | `pong` | `timestamp` | 回應伺服器的 `ping`，只寫除錯日誌 |
@@ -209,6 +213,7 @@ ws://127.0.0.1:{port}/ws
 ```json
 {
     "type": "submit_feedback",
+    "session_id": "current-session-id",
     "feedback": "這個功能很好，但建議增加輸入驗證。",
     "images": [
         {
@@ -250,6 +255,8 @@ ws://127.0.0.1:{port}/ws
     "messageCode": "session.created",
     "session_info": {
         "session_id": "new-session-id",
+        "renewed_from": "",
+        "pending_renewals": [],
         "project_directory": "./my-project",
         "summary": "根據您的建議，我已修改了錯誤處理邏輯。",
         "status": "waiting"

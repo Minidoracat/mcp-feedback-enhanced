@@ -197,6 +197,85 @@ class TestSecondCallQueues:
         assert (await asyncio.wait_for(call_b, 5))["interactive_feedback"] == "回 B"
 
 
+class TestRenewal:
+    @pytest.mark.asyncio
+    async def test_expired_call_can_resume_after_another_conversation(
+        self, env, web_client, monkeypatch
+    ):
+        manager, project_dir, opened = env
+        monkeypatch.setattr(web_main, "QUEUE_RESERVE_SECONDS", 0)
+        base = f"{manager.host}:{manager.port}"
+
+        def start(renewal_id="", timeout=60):
+            return asyncio.create_task(
+                web_main.launch_web_feedback_ui(
+                    project_dir, "同一個摘要", timeout, renewal_id=renewal_id
+                )
+            )
+
+        a = start(timeout=2)
+        await wait_until(lambda: manager.get_current_session() is not None)
+        with web_client.websocket_connect(
+            f"ws://{base}/ws", headers={"origin": f"http://{base}"}
+        ) as ws:
+
+            async def next_round():
+                # TestClient 的 receive_json 是同步的，不能阻塞發送換輪通知的事件迴圈。
+                async with asyncio.timeout(5):
+                    while True:
+                        message = await asyncio.to_thread(ws.receive_json)
+                        if message["type"] == "session_updated":
+                            return message["session_info"]
+
+            first = (await next_round())["session_id"]
+            b = start()
+            with pytest.raises(web_main.FeedbackWaitExpiredError) as expired:
+                await a
+            assert expired.value.session_id == first
+            other = await next_round()
+            assert not other["renewed_from"]
+            assert other["pending_renewals"] == [first]
+
+            resumed = start(first)
+            ws.send_json(
+                {"type": "submit_feedback", "session_id": first, "feedback": "遲到的 A"}
+            )
+            assert (await next_round())["session_id"] == other["session_id"]
+            ws.send_json(
+                {
+                    "type": "submit_feedback",
+                    "session_id": other["session_id"],
+                    "feedback": "回 B",
+                }
+            )
+            assert (await asyncio.wait_for(b, 5))["interactive_feedback"] == "回 B"
+
+            renewed = await next_round()
+            assert renewed["renewed_from"] == first
+            assert renewed["pending_renewals"] == []
+            ws.send_json({"type": "submit_feedback", "feedback": "回 A"})
+            result = await asyncio.wait_for(resumed, 5)
+            assert result["interactive_feedback"] == "回 A"
+
+        assert len(opened) == 1
+        manager.create_session(project_dir, "同一個摘要", first)
+        assert not manager.get_current_session().renewed_from, "同一個 ID 不能再用"
+
+    @pytest.mark.asyncio
+    async def test_renewal_cannot_move_to_another_project(self, env, monkeypatch):
+        manager, project_dir, _ = env
+        monkeypatch.setattr(web_main, "QUEUE_RESERVE_SECONDS", 0)
+        with pytest.raises(web_main.FeedbackWaitExpiredError) as expired:
+            await web_main.launch_web_feedback_ui(
+                project_dir, "原摘要", 2, renewal_id=""
+            )
+        first = expired.value.session_id
+        manager.create_session(project_dir + "/other", "原摘要", first)
+        assert not manager.get_current_session().renewed_from
+        manager.create_session(project_dir, "原摘要", first)
+        assert manager.get_current_session().renewed_from == first
+
+
 class TestBusyResult:
     @pytest.mark.asyncio
     async def test_busy_result_tells_ai_to_stop_without_claiming_user_left(

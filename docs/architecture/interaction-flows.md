@@ -160,7 +160,9 @@ flowchart TD
 #### 2.2 智慧會話管理
 `launch_web_feedback_ui()` 先取得 `WebUIManager.feedback_lock`：前一個呼叫還在等回饋時，後到的呼叫排隊，等它送出、逾時或關閉介面（斷線寬限到期）才繼續（#142）。排隊的時間從這次的 `timeout` 扣掉；排到只剩 `QUEUE_RESERVE_SECONDS`（30 秒）仍未輪到時拋出 `FeedbackUIBusyError`，`interactive_feedback` 回傳「回饋介面忙碌」的文字，要 AI 結束任務、不要再次呼叫。客戶端取消排隊中的呼叫時，它直接離開隊伍，不建立會話。
 
-排隊時頁面只顯示正在等回饋的那個請求，沒有排隊提示。A 送出回饋時 B 沿用同一個頁面；A 逾時或介面被關閉時，舊連線已清掉，B 另開頁面。如果 IDE 停止某次呼叫時沒有通知伺服器（沒送 `notifications/cancelled`），這個請求會繼續佔住頁面到逾時，之後的呼叫都排在它後面；在頁面上送出任何內容，或關掉頁面等斷線寬限（75 秒）到期，就會換到下一個請求。伺服器分不出「同一個對話再呼叫一次」和「另一個對話的呼叫」，所以不自動取代。
+排隊時頁面只顯示正在等回饋的那個請求，沒有排隊提示。A 送出回饋或啟用續期且等待視窗自然到期時，B 沿用同一個 Web 分頁；其他逾時或介面被關閉時，舊連線已清掉，B 另開頁面。如果 IDE 停止某次呼叫時沒有通知伺服器（沒送 `notifications/cancelled`），這個請求會繼續佔住頁面到逾時，之後的呼叫都排在它後面；在頁面上送出任何內容，或關掉頁面等斷線寬限（75 秒）到期，就會換到下一個請求。
+
+只有 AI 帶回同專案尚未用過的 `renewal_id`，才把新一輪視為原請求的續期。摘要即使一樣也不會自動接續。若 A 到期時 B 已排隊，先顯示空白的 B；等 A 續期時才從原分頁記憶體還原 A 的文字。
 
 輪到後，`WebUIManager.create_session(project_directory, summary)` 建立新的 `WebFeedbackSession` 並設為目前會話（`create_session()` 本身不排隊）：
 - 舊會話若是「已提交」，推進為「已完成」，並留在 `sessions` 字典供 `/api/all-sessions` 查詢
@@ -292,7 +294,7 @@ flowchart TD
 前端收到 `action` 為 `new_session_created` 的 `session_updated` 時（`app.js` 的 `_originalHandleSessionUpdated()`）：
 1. 播放音效通知（`audioManager.playNotification()`），並送出瀏覽器通知（`notificationManager.notifyNewSession()`）
 2. 顯示新會話訊息
-3. 500 毫秒後更新 `currentSessionId`、呼叫 `refreshPageContent()` 更新 AI 摘要等內容、`clearFeedback()` 清空表單，並把回饋狀態設回等待中（`FEEDBACK_WAITING`）
+3. 依 `pending_renewals` 暫存仍可續期的文字，依 `renewed_from` 還原對應草稿；新請求清空表單。更新會話 ID、摘要和等待狀態（`FEEDBACK_WAITING`）
 4. 有開啟會話逾時時重新啟動計時，最後呼叫 `checkAndStartAutoSubmit()` 檢查自動提交
 
 WebSocket 連線不會重建。

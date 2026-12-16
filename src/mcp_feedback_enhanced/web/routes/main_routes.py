@@ -521,18 +521,7 @@ def setup_routes(manager: "WebUIManager"):
             # 檢查是否有待發送的會話更新
             if getattr(manager, "_pending_session_update", False):
                 debug_log("檢測到待發送的會話更新，準備發送通知")
-                await websocket.send_json(
-                    {
-                        "type": "session_updated",
-                        "action": "new_session_created",
-                        "messageCode": get_msg_code("new_session_created"),
-                        "session_info": {
-                            "project_directory": session.project_directory,
-                            "summary": session.summary,
-                            "session_id": session.session_id,
-                        },
-                    }
-                )
+                await websocket.send_json(manager.session_update(session))
                 manager._pending_session_update = False
                 debug_log("✅ 已發送會話更新通知到前端")
             else:
@@ -855,7 +844,28 @@ async def handle_websocket_message(manager: "WebUIManager", session, data: dict)
     message_type = data.get("type")
 
     if message_type == "submit_feedback":
-        # 提交回饋
+        # 換輪通知與提交可能交錯，不得把舊表單送給排隊中的另一個對話。
+        if data.get("session_id", session.session_id) != session.session_id:
+            # 重連時可能錯過換輪通知，讓舊表單同步並離開「處理中」。
+            if session.websocket:
+                await session.websocket.send_json(manager.session_update(session))
+            return
+        if (
+            session.renew_on_expiry
+            and session.feedback_completed.is_set()
+            and session.feedback_result is None
+        ):
+            # 到期後、下一輪開始前送出的內容仍是草稿，不能回覆「已送出」。
+            if session.websocket:
+                await session.websocket.send_json(
+                    {
+                        "type": "notification",
+                        "code": session.get_message_code("TIMEOUT_CLEANUP"),
+                        "severity": "warning",
+                        "session_id": session.session_id,
+                    }
+                )
+            return
         feedback = data.get("feedback", "")
         images = data.get("images", [])
         settings = data.get("settings", {})

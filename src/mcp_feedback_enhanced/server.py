@@ -484,7 +484,7 @@ def no_response_text(reason: str) -> str:
     )
 
 
-def wait_renew_text(waited: int) -> str:
+def wait_renew_text(waited: int, session_id: str) -> str:
     """單次等待視窗到期、使用者尚未回應時回給 AI 的文字（MCP_FEEDBACK_RENEW_ON_EXPIRY）
 
     與 no_response_text 不同：這只是為了不超過客戶端單次工具呼叫的上限而分段等待，
@@ -493,11 +493,13 @@ def wait_renew_text(waited: int) -> str:
     return (
         f"本輪等待已到期（{waited} 秒），使用者尚未回應；這只是單次工具呼叫的等待上限，"
         "不代表使用者已離開。\n"
-        "請立即再次呼叫 interactive_feedback（沿用相同的 summary）繼續等待，"
+        "請立即再次呼叫 interactive_feedback，沿用原本的 project_directory 和 summary，"
+        f'帶上 renewal_id="{session_id}" 繼續等待，'
         "不要結束任務，也不要輸出最終總結。\n"
         f"(Wait window expired after {waited}s with no user response. This is only the "
         "per-call wait limit, NOT a sign the user left. Call interactive_feedback again "
-        "immediately with the same summary to keep waiting. Do NOT end the task.)"
+        "immediately with the same project_directory and summary and "
+        f'renewal_id="{session_id}". Do NOT end the task.)'
     )
 
 
@@ -585,12 +587,14 @@ async def interactive_feedback(
         ),
     ] = DEFAULT_FEEDBACK_TIMEOUT,
     ctx: Context | None = None,
+    *,
+    renewal_id: str = "",
 ) -> list[TextContent | ImageContent]:
     """Interactive feedback collection tool for LLM agents.
 
     USAGE RULES:
     1. During any process, task, or conversation, whether asking, replying, or completing phased tasks, you must call this tool to ask for feedback.
-    2. Unless receiving termination instructions, or this tool returns a "no user response" or "feedback UI busy" result, all steps must repeatedly call this tool. If it returns "wait window expired" (本輪等待已到期), the user has NOT left: call this tool again immediately with the same summary.
+    2. Unless receiving termination instructions, or this tool returns a "no user response" or "feedback UI busy" result, all steps must repeatedly call this tool. If it returns "wait window expired" (本輪等待已到期), the user has NOT left: call this tool again immediately with the same project_directory and summary and the renewal_id from that result.
     3. Whenever user feedback is received, if the feedback content is not empty, you must call this tool again and adjust behavior based on the feedback content.
     4. You can stop calling this tool, and the process is considered complete, when the user explicitly indicates "end" or "no more interaction needed", or when this tool returns a "no user response" result (the wait timed out or the user closed the feedback UI) or a "feedback UI busy" result (another conversation held the feedback UI the whole time) — in that case finish the task and do NOT call this tool again.
     5. You should summarize what have done, and provide project directory through args to let user know what you have done to provide feedback for next step.
@@ -598,6 +602,7 @@ async def interactive_feedback(
     Args:
         project_directory: Project directory path for context
         summary: Summary of AI work completed for user review
+        renewal_id: Only for a wait window expiry. Copy the ID from the most recent expiry result; omit for a new request.
         timeout: Timeout in seconds for waiting user feedback.
             Clamped server-side to a usable range; see resolve_feedback_timeout.
 
@@ -625,7 +630,10 @@ async def interactive_feedback(
         try:
             async with progress_heartbeat(ctx, effective_timeout):
                 result = await launch_web_feedback_ui(
-                    project_directory, summary, effective_timeout
+                    project_directory,
+                    summary,
+                    effective_timeout,
+                    renewal_id if RENEW_ON_EXPIRY else None,
                 )
         except FeedbackUIBusyError as e:
             # 必須排在 TimeoutError 前面：它是子類別，而這次使用者根本沒看到摘要
@@ -641,7 +649,8 @@ async def interactive_feedback(
             # 使用者關閉介面（#162）、使用者設定的會話逾時等其他 TimeoutError
             # 不論落在視窗的哪個時間點，都仍是「使用者已離開」。
             if RENEW_ON_EXPIRY and isinstance(e, FeedbackWaitExpiredError):
-                return [TextContent(type="text", text=wait_renew_text(waited))]
+                text = wait_renew_text(waited, e.session_id)
+                return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=no_response_text(str(e)))]
 
         # 處理取消情況
@@ -690,7 +699,9 @@ async def interactive_feedback(
         return [TextContent(type="text", text=user_error_msg)]
 
 
-async def launch_web_feedback_ui(project_dir: str, summary: str, timeout: int) -> dict:
+async def launch_web_feedback_ui(
+    project_dir: str, summary: str, timeout: int, renewal_id: str | None = None
+) -> dict:
     """
     啟動 Web UI 收集回饋，支援自訂超時時間
 
@@ -698,13 +709,14 @@ async def launch_web_feedback_ui(project_dir: str, summary: str, timeout: int) -
         project_dir: 專案目錄路徑
         summary: AI 工作摘要
         timeout: 超時時間（秒）
+        renewal_id: None 表示未啟用續期，空字串表示啟用後的首次呼叫
 
     Returns:
         dict: 收集到的回饋資料
     """
     debug_log(f"啟動 Web UI 介面，超時時間: {timeout} 秒")
 
-    return await web_launch(project_dir, summary, timeout)
+    return await web_launch(project_dir, summary, timeout, renewal_id=renewal_id)
 
 
 @mcp.tool()

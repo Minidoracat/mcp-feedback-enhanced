@@ -2,6 +2,10 @@
 
 本文件記錄了 **MCP Feedback Enhanced** 的所有版本更新內容。
 
+## [v2.9.3] - 未發布
+
+- [#277](https://github.com/Minidoracat/mcp-feedback-enhanced/issues/277)：開啟 `MCP_FEEDBACK_RENEW_ON_EXPIRY=true` 時，AI 帶回到期結果中的 `renewal_id` 再次呼叫，原本的 Web 分頁會保留未送出的文字。即使另一個對話先排到，也只會看到空白表單。關閉或重新整理分頁會清除草稿。
+
 ## [v2.9.2] - 2026-12-11 - 同時到達的呼叫改為排隊，選埠不再終止其他程式
 
 ### 🌟 版本亮點

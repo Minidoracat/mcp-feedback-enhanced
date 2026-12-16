@@ -31,7 +31,12 @@ from ..debug import user_notice
 from ..debug import web_debug_log as debug_log
 from ..utils.error_handler import ErrorHandler, ErrorType
 from ..utils.memory_monitor import get_memory_monitor
-from .models import CleanupReason, SessionStatus, WebFeedbackSession
+from .models import (
+    CleanupReason,
+    FeedbackWaitExpiredError,
+    SessionStatus,
+    WebFeedbackSession,
+)
 from .routes import setup_routes
 from .utils import get_browser_opener
 from .utils.compression_config import get_compression_manager
@@ -40,6 +45,8 @@ from .utils.port_manager import PortManager
 
 # 排隊輪到時至少留給使用者讀摘要、作答的秒數（#142）
 QUEUE_RESERVE_SECONDS = 30
+# AI 可能不再呼叫；只保留最近的續期識別，不保存使用者輸入。
+MAX_PENDING_RENEWALS = 20
 
 
 class FeedbackUIBusyError(TimeoutError):
@@ -144,6 +151,7 @@ class WebUIManager:
         self.sessions: dict[str, WebFeedbackSession] = {}  # 保留用於向後兼容
         # 同一時間只服務一個回饋請求，後到的呼叫排隊（#142）
         self.feedback_lock = asyncio.Lock()
+        self._pending_renewals: dict[str, str] = {}
 
         # 會話更新通知標記
         self._pending_session_update = False
@@ -360,7 +368,9 @@ class WebUIManager:
         else:
             raise RuntimeError(f"Templates directory not found: {web_templates_path}")
 
-    def create_session(self, project_directory: str, summary: str) -> str:
+    def create_session(
+        self, project_directory: str, summary: str, renewal_id: str | None = None
+    ) -> str:
         """創建新的回饋會話 - 重構為單一活躍會話模式"""
         # 保存舊會話的引用和 WebSocket 連接
         old_session = self.current_session
@@ -372,6 +382,9 @@ class WebUIManager:
         # 創建新會話
         session_id = str(uuid.uuid4())
         session = WebFeedbackSession(session_id, project_directory, summary)
+        if renewal_id and self._pending_renewals.get(renewal_id) == project_directory:
+            session.renewed_from = renewal_id
+            del self._pending_renewals[renewal_id]
 
         # 如果有舊會話，處理狀態轉換和清理
         if old_session:
@@ -739,6 +752,22 @@ class WebUIManager:
         except Exception as e:
             debug_log(f"檢查 WebSocket 連接狀態時發生錯誤: {e}")
 
+    def session_update(self, session: WebFeedbackSession) -> dict:
+        """既有分頁與重新連線共用同一份更新，草稿只留在原分頁。"""
+        return {
+            "type": "session_updated",
+            "action": "new_session_created",
+            "messageCode": "session.created",
+            "session_info": {
+                "session_id": session.session_id,
+                "project_directory": session.project_directory,
+                "summary": session.summary,
+                "status": session.status.value,
+                "renewed_from": session.renewed_from,
+                "pending_renewals": list(self._pending_renewals),
+            },
+        }
+
     async def notify_existing_tab_to_refresh(self) -> bool:
         """通知現有標籤頁刷新顯示新會話內容
 
@@ -750,21 +779,9 @@ class WebUIManager:
                 debug_log("沒有活躍的WebSocket連接，無法發送刷新通知")
                 return False
 
-            # 構建刷新通知消息
-            refresh_message = {
-                "type": "session_updated",
-                "action": "new_session_created",
-                "messageCode": "session.created",
-                "session_info": {
-                    "session_id": self.current_session.session_id,
-                    "project_directory": self.current_session.project_directory,
-                    "summary": self.current_session.summary,
-                    "status": self.current_session.status.value,
-                },
-            }
-
-            # 發送刷新通知
-            await self.current_session.websocket.send_json(refresh_message)
+            await self.current_session.websocket.send_json(
+                self.session_update(self.current_session)
+            )
             debug_log(f"已向現有標籤頁發送刷新通知: {self.current_session.session_id}")
 
             # 簡單等待一下讓消息發送完成
@@ -1073,7 +1090,11 @@ def get_web_ui_manager() -> WebUIManager:
 
 
 async def launch_web_feedback_ui(
-    project_directory: str, summary: str, timeout: int = 600
+    project_directory: str,
+    summary: str,
+    timeout: int = 600,
+    *,
+    renewal_id: str | None = None,
 ) -> dict:
     """啟動 Web 回饋介面並等待用戶回饋
 
@@ -1097,13 +1118,15 @@ async def launch_web_feedback_ui(
 
     try:
         remaining = timeout - int(time.monotonic() - queued_at)
-        return await _show_and_wait_for_feedback(project_directory, summary, remaining)
+        return await _show_and_wait_for_feedback(
+            project_directory, summary, remaining, renewal_id
+        )
     finally:
         manager.feedback_lock.release()
 
 
 async def _show_and_wait_for_feedback(
-    project_directory: str, summary: str, timeout: int
+    project_directory: str, summary: str, timeout: int, renewal_id: str | None
 ) -> dict:
     """
     建立會話、開啟介面並等待回饋；呼叫端必須持有 manager.feedback_lock
@@ -1119,7 +1142,7 @@ async def _show_and_wait_for_feedback(
     manager = get_web_ui_manager()
 
     # 創建新會話（每次AI調用都應該創建新會話）
-    manager.create_session(project_directory, summary)
+    manager.create_session(project_directory, summary, renewal_id)
     session = manager.get_current_session()
 
     if not session:
@@ -1153,22 +1176,17 @@ async def _show_and_wait_for_feedback(
     if has_active_tabs:
         debug_log("檢測到活躍標籤頁，會話更新通知已發送")
 
+    session.renew_on_expiry = renewal_id is not None and not desktop_mode
     try:
-        # 等待用戶回饋，傳遞 timeout 參數
-        result = await session.wait_for_feedback(timeout)
-        debug_log("收到用戶回饋")
-        return result
-    except TimeoutError:
-        debug_log("會話超時")
-        # 資源已在 wait_for_feedback 中清理，這裡只需要記錄和重新拋出
+        return await session.wait_for_feedback(timeout)
+    except FeedbackWaitExpiredError:
+        # 在釋放 feedback_lock 前登記，排隊中的另一個對話可能比續期先顯示。
+        if session.renew_on_expiry:
+            pending = manager._pending_renewals
+            pending[session.session_id] = project_directory
+            if len(pending) > MAX_PENDING_RENEWALS:
+                del pending[next(iter(pending))]
         raise
-    except Exception as e:
-        debug_log(f"會話發生錯誤: {e}")
-        raise
-    finally:
-        # 注意：不再自動清理會話和停止服務器，保持持久性
-        # 會話將保持活躍狀態，等待下次 MCP 調用
-        debug_log("會話保持活躍狀態，等待下次 MCP 調用")
 
 
 def stop_web_ui():
