@@ -48,6 +48,31 @@ def fast_heartbeat(monkeypatch):
     monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.01)
 
 
+@pytest.fixture
+def virtual_time(monkeypatch):
+    """假時鐘：sleep 直接把時間往前推，心跳次數與 CI 機器的排程快慢無關"""
+    clock = [0.0]
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay, result=None):
+        clock[0] += delay
+        await real_sleep(0)
+        return result
+
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 30)
+    return clock
+
+
+async def _heartbeat_until_done(ctx, total_seconds):
+    """搭配 virtual_time：等心跳自己停下（到截止時間或送出失敗）才離開"""
+    before = asyncio.all_tasks()
+    async with progress_heartbeat(ctx, total_seconds):
+        (beat,) = asyncio.all_tasks() - before
+        await beat
+
+
 def _tool_fn():
     return getattr(server.interactive_feedback, "fn", server.interactive_feedback)
 
@@ -117,71 +142,57 @@ class TestProgressHeartbeat:
         assert ctx.calls == []
 
     @pytest.mark.asyncio
-    async def test_sends_progress_with_fixed_total(self, fast_heartbeat):
+    async def test_sends_progress_with_fixed_total(self, virtual_time):
+        """每 30 秒一次、total 固定，次數不超過 timeout / 間隔"""
         ctx = FakeCtx()
-        async with progress_heartbeat(ctx, 1):
-            await asyncio.sleep(0.15)
+        await _heartbeat_until_done(ctx, 100)  # 第 30、60、90 秒
 
-        assert len(ctx.calls) >= 3
-        assert len({total for _, total in ctx.calls}) == 1, "total 必須固定"
-        progresses = [p for p, _ in ctx.calls]
-        assert progresses == sorted(progresses)
+        assert ctx.calls == [(1, 3), (2, 3), (3, 3)]
 
     @pytest.mark.asyncio
-    async def test_never_exceeds_total_ticks(self, fast_heartbeat):
-        """心跳次數不得超過 timeout / 間隔"""
-        ctx = FakeCtx()
-        async with progress_heartbeat(ctx, 0.055):  # 最多 5 次
-            await asyncio.sleep(0.3)
-
-        assert 3 <= len(ctx.calls) <= 5
-
-    @pytest.mark.asyncio
-    async def test_capped_by_heartbeat_max_seconds(self, monkeypatch):
+    async def test_capped_by_heartbeat_max_seconds(self, virtual_time):
         """timeout 再長，心跳也只送到 HEARTBEAT_MAX_SECONDS"""
-        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.02)
-        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.07)  # 最多 3 次
         ctx = FakeCtx()
-        async with progress_heartbeat(ctx, 86400):
-            await asyncio.sleep(0.3)
+        await _heartbeat_until_done(ctx, 86400)
 
-        assert 2 <= len(ctx.calls) <= 3
+        assert len(ctx.calls) == server.HEARTBEAT_MAX_SECONDS // 30
 
     @pytest.mark.asyncio
-    async def test_interval_larger_than_window_sends_nothing(self, monkeypatch):
+    async def test_interval_larger_than_window_sends_nothing(
+        self, virtual_time, monkeypatch
+    ):
         """間隔大於整個視窗時一次都不送（不得強制排一次超過截止時間的心跳）"""
-        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.2)
-        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.05)
+        monkeypatch.setattr(
+            server, "HEARTBEAT_INTERVAL_SECONDS", server.HEARTBEAT_MAX_SECONDS + 1
+        )
         ctx = FakeCtx()
-        async with progress_heartbeat(ctx, 86400):
-            await asyncio.sleep(0.4)
+        await _heartbeat_until_done(ctx, 86400)
 
         assert ctx.calls == []
 
     @pytest.mark.asyncio
-    async def test_interval_larger_than_timeout_sends_nothing(self, monkeypatch):
+    async def test_interval_larger_than_timeout_sends_nothing(self, virtual_time):
         """間隔大於 timeout 時同樣一次都不送"""
-        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.2)
         ctx = FakeCtx()
-        async with progress_heartbeat(ctx, 0.05):
-            await asyncio.sleep(0.4)
+        await _heartbeat_until_done(ctx, 20)
 
         assert ctx.calls == []
 
     @pytest.mark.asyncio
-    async def test_slow_send_does_not_extend_past_deadline(self, monkeypatch):
+    async def test_slow_send_does_not_extend_past_deadline(
+        self, virtual_time, monkeypatch
+    ):
         """送出本身很慢時，下一次心跳會超過截止時間就不送"""
-        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 0.02)
-        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 0.07)
+        monkeypatch.setattr(server, "HEARTBEAT_INTERVAL_SECONDS", 20)
+        monkeypatch.setattr(server, "HEARTBEAT_MAX_SECONDS", 70)
 
         class SlowCtx(FakeCtx):
             async def report_progress(self, progress, total=None, message=None):
-                await asyncio.sleep(0.05)
+                virtual_time[0] += 50  # 第 20 秒開始送，第 70 秒才送完
                 await super().report_progress(progress, total, message)
 
         ctx = SlowCtx()
-        async with progress_heartbeat(ctx, 86400):
-            await asyncio.sleep(0.4)
+        await _heartbeat_until_done(ctx, 86400)
 
         assert len(ctx.calls) == 1, "第一次送出佔掉了視窗，不得再排下一次"
 
@@ -217,14 +228,13 @@ class TestProgressHeartbeat:
         assert len(ctx.calls) == sent
 
     @pytest.mark.asyncio
-    async def test_stops_on_send_failure_without_breaking_call(self, fast_heartbeat):
+    async def test_stops_on_send_failure_without_breaking_call(self, virtual_time):
         ctx = FakeCtx(fail_after=2)
-        async with progress_heartbeat(ctx, 10):
-            await asyncio.sleep(0.2)
-            body_finished = True
+        # 第 3 次送出丟例外；不得往外傳，呼叫本身照常結束
+        await _heartbeat_until_done(ctx, 3300)
 
-        assert body_finished
         assert len(ctx.calls) == 2
+        assert virtual_time[0] == 90, "失敗後立即停止，不得繼續排到截止時間"
 
 
 class TestRenewOnExpiry:
